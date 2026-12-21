@@ -1,0 +1,11 @@
+Wavefield
+Copyright (c) 2026 Don Cameron
+
+The original application source, documentation, and application icon are
+distributed under the MIT License. See /usr/share/doc/wavefield/LICENSE for
+the full license text.
+
+This Debian package does not redistribute NumPy, pygame, ModernGL, glcontext,
+SDL, Mesa, or other third-party shared libraries. They are installed by APT
+from Ubuntu repositories under their respective licenses. See the copyright
+files of those packages under /usr/share/doc/.

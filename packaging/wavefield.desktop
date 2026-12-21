@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Wavefield
+GenericName=Audio Visualizer
+Comment=Live system audio visualizer
+Exec=wavefield --desktop-launch
+Icon=wavefield
+Terminal=false
+Categories=AudioVideo;Audio;
+StartupNotify=false

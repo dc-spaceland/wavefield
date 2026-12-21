@@ -1,0 +1,116 @@
+name: Build and release Wavefield
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      LIBGL_ALWAYS_SOFTWARE: '1'
+      EGL_PLATFORM: surfaceless
+      PYGAME_HIDE_SUPPORT_PROMPT: '1'
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            /usr/bin/python3 scripts/version.py --check-tag "$GITHUB_REF_NAME"
+          else
+            /usr/bin/python3 scripts/version.py
+          fi
+
+      - name: Build package and validate desktop entry
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y desktop-file-utils xvfb xauth
+          desktop-file-validate packaging/wavefield.desktop
+          ./build_deb.sh
+          dpkg-deb --info dist/*.deb
+          (cd dist && sha256sum -c SHA256SUMS)
+
+      - name: Install package with its Ubuntu runtime dependencies
+        run: |
+          sudo apt-get install -y ./dist/wavefield_*_amd64.deb
+          /usr/bin/python3.12 -c 'import numpy, pygame, moderngl, glcontext, tkinter; print(numpy.__version__, pygame.version.ver, moderngl.__version__); ctx = moderngl.create_standalone_context(require=330, backend="egl"); print(ctx.info["GL_RENDERER"]); ctx.release()'
+
+      - name: Run regression suite against the installed Ubuntu libraries
+        working-directory: wavefield
+        run: |
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" /usr/bin/python3.12 - <<'PY'
+          import sys, unittest
+          suite = unittest.defaultTestLoader.loadTestsFromNames(["test_wavefield", "test_app"])
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if result.skipped or not result.wasSuccessful():
+              sys.exit("Tests failed or were skipped; refusing to release")
+          PY
+        env:
+          SDL_VIDEODRIVER: x11
+          WAVEFIELD_TEST_SDL_DRIVER: x11
+
+      - name: Check installed command and headless rendering
+        working-directory: /tmp
+        shell: bash
+        run: |
+          expected=$(/usr/bin/python3 "$GITHUB_WORKSPACE/scripts/version.py" --app)
+          test "$(wavefield --version)" = "$expected"
+          wavefield --preview "$RUNNER_TEMP/wavefield-preview.png" --render-height 720
+          /usr/bin/python3 - "$RUNNER_TEMP/wavefield-preview.png" <<'PY'
+          from pathlib import Path
+          import struct, sys
+          path = Path(sys.argv[1])
+          data = path.read_bytes()
+          assert data[:8] == b"\x89PNG\r\n\x1a\n" and len(data) > 10000
+          width, height = struct.unpack(">II", data[16:24])
+          assert width >= 960 and height >= 540, (width, height)
+          print(f"Installed rendering smoke test: {width}x{height}")
+          PY
+
+      - name: Upload validated Debian package and checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wavefield-ubuntu-24.04-amd64
+          path: |
+            dist/*.deb
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Retrieve tested artifacts from this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wavefield-ubuntu-24.04-amd64
+          path: dist
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          cd dist
+          sha256sum -c SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" ./*.deb SHA256SUMS \
+            --verify-tag --title "Wavefield $GITHUB_REF_NAME" --generate-notes

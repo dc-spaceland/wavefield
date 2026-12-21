@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+.env.*
+*.log
+*.deb
+*.zip
+/dist/
+/vendor/
+*.egg-info/
+.pytest_cache/
+.coverage
+/preview.png
+/wavefield/preview.png

@@ -1,0 +1,15 @@
+Package: wavefield
+Version: 0.34.0-2
+Section: sound
+Priority: optional
+Architecture: amd64
+Maintainer: Wavefield Project
+Depends: python3.12, python3-tk, python3-numpy (>= 1.26), python3-pygame (>= 2.5.2), python3-moderngl (>= 5.10), python3-glcontext (>= 2.5), pulseaudio-utils, libgl1, libegl1
+Recommends: libgl1-mesa-dri
+Description: Native real-time audio-reactive visualizer
+ Wavefield renders a glowing audio waveform, scrolling spectral terrain,
+ electrical sparks, and music-driven rotation with OpenGL. Capture system
+ audio or a selected PulseAudio/PipeWire input, or run the synthetic demo.
+ A separate settings window controls the selected display, audio source,
+ animation, effects, color palette, sensitivity, and performance. Built for Ubuntu
+ 24.04 on amd64 using Ubuntu-provided Python rendering libraries.

@@ -1,0 +1,13 @@
+#!/bin/sh
+# Installed Wavefield uses Ubuntu-provided CPython 3.12 libraries.
+unset PYTHONPATH PYTHONHOME
+export PYTHONNOUSERSITE=1
+export PYTHONDONTWRITEBYTECODE=1
+if [ "${1:-}" = "--desktop-launch" ]; then
+    shift
+    state="${XDG_STATE_HOME:-$HOME/.local/state}/wavefield"
+    if mkdir -p "$state"; then
+        exec /usr/bin/python3.12 -s -B /usr/lib/wavefield/wavefield.py --app "$@" >"$state/wavefield.log" 2>&1
+    fi
+fi
+exec /usr/bin/python3.12 -s -B /usr/lib/wavefield/wavefield.py --app "$@"
