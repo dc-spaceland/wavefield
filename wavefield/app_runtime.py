@@ -15,6 +15,7 @@ import time
 from app_config import Settings, SettingsStore, EFFECTS
 
 EFFECT_ATTRIBUTES = {
+    "cylinder": "cylinder_mode",
     "grid": "grid_enabled", "electric": "electric_enabled",
     "pulses": "ripple_enabled", "impacts": "impacts_enabled",
     "afterglow": "afterglow_enabled", "motes": "particles_enabled",
@@ -269,6 +270,8 @@ def run_desktop(wf,args,store=None,bridge=None):
     faulthandler.enable()
     store = store or SettingsStore()
     cfg = store.load()
+    if getattr(args,"cylinder",False):
+        cfg.update({"cylinder":True})
     if args.demo:
         cfg.update({"audio_mode":"demo"})
     elif args.source:
@@ -364,8 +367,8 @@ def run_desktop(wf,args,store=None,bridge=None):
             return cfg.display_index(pg.display.get_desktop_sizes())
 
         open_settings()
-        print("Tab/F2 settings | F11 fullscreen | Space pause | Q/Esc quit",flush=True)
-        keys = {pg.K_g:"grid",pg.K_e:"electric",pg.K_p:"motes",pg.K_r:"pulses",pg.K_t:"twist"}
+        print("Tab/F2 settings | F11 fullscreen | Space pause | C cylinder | Q/Esc quit",flush=True)
+        keys = {pg.K_c:"cylinder",pg.K_g:"grid",pg.K_e:"electric",pg.K_p:"motes",pg.K_r:"pulses",pg.K_t:"twist"}
         while running:
             now = time.monotonic()
             dt = min(.1,max(.001,now-last))

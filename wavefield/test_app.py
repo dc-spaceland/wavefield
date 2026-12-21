@@ -37,6 +37,20 @@ class SettingsTests(unittest.TestCase):
             store.path.write_text("{bad json")
             self.assertEqual(store.load(),Settings())
 
+    def test_cylinder_setting_migrates_and_persists(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store=SettingsStore(Path(tmp)/"settings.json")
+            store.path.write_text('{"gain":1.4}')
+            cfg=store.load()
+            self.assertFalse(cfg.cylinder)
+            self.assertFalse(cfg.update({"cylinder":"true"}))
+            self.assertTrue(cfg.update({"cylinder":True}))
+            store.save(cfg)
+            self.assertTrue(store.load().cylinder)
+            r=Mock()
+            apply_effects(r,cfg)
+            self.assertTrue(r.cylinder_mode)
+
     def test_rotation_settings_migrate_validate_and_persist(self):
         with tempfile.TemporaryDirectory() as tmp:
             store=SettingsStore(Path(tmp)/"settings.json")
@@ -578,6 +592,10 @@ class OffscreenAppTests(unittest.TestCase):
                 if self.stage==6:
                     yield {"action":"set","settings":{key:False for key in EFFECTS},"request_id":3}
                 if self.stage==7:
+                    yield {"action":"set","settings":{"cylinder":True},"request_id":4}
+                if self.stage==8:
+                    yield {"action":"set","settings":{"cylinder":False},"request_id":5}
+                if self.stage==9:
                     yield {"action":"quit"}
             def close(self): pass
         bridge=Bridge()
@@ -599,13 +617,17 @@ class OffscreenAppTests(unittest.TestCase):
                 run_desktop(wf,args,store=store,bridge=bridge)
                 # Same exact time and waveform sample, different real rendered
                 # pixels. Re-enabling grid reproduces the last visible frame.
-                for stage in (4,5,6):
+                for stage in (4,5,6,7,8):
                     self.assertEqual(frames[2][0],frames[stage][0])
                     np.testing.assert_array_equal(frames[2][1],frames[stage][1])
                 self.assertNotEqual(frames[2][3],frames[4][3])
                 self.assertEqual(frames[2][3],frames[5][3])
                 self.assertTrue(all(not v for v in frames[6][2].values()))
-                for request_id in (1,2,3):
+                self.assertTrue(frames[7][2]["cylinder"])
+                self.assertFalse(frames[8][2]["cylinder"])
+                self.assertNotEqual(frames[6][3],frames[7][3])
+                self.assertEqual(frames[6][3],frames[8][3])
+                for request_id in (1,2,3,4,5):
                     confirmed=[x for x in bridge.states if x["settings_ack"]==request_id and not x["frame_pending"]]
                     self.assertTrue(confirmed,request_id)
                     self.assertEqual(confirmed[-1]["effects"],frames[request_id+3][2])

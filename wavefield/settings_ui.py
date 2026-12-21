@@ -202,9 +202,10 @@ class SettingsWindow:
         ttk.Button(row,text="Test full spin",command=lambda:self.send("spin")).pack(side="left",fill="x",expand=True)
 
         visuals=self.pages["effects"]
+        geometry=self.section(visuals,"Grid geometry")
         eframe=self.section(visuals,"Visible effects")
         for key,label in EFFECTS.items():
-            row=ttk.Frame(eframe)
+            row=ttk.Frame(geometry if key=="cylinder" else eframe)
             row.pack(fill="x",pady=3)
             title=ttk.Frame(row)
             title.pack(side="left",fill="x",expand=True,anchor="w")
@@ -219,6 +220,8 @@ class SettingsWindow:
                              command=lambda k=key:self.toggle_effect(k))
             button.pack(side="right")
             self.effect_buttons[key]=button
+        ttk.Label(geometry,text="Off: flat plane. On: full circular tunnel. Shortcut: C.",
+                  style="Muted.TLabel",wraplength=365).pack(anchor="w",pady=(6,0))
         self.effects_status=ttk.Label(visuals,text="Connecting to visualizer…",
                                       style="Muted.TLabel",wraplength=365,justify="left")
         self.effects_status.pack(anchor="w",pady=8)

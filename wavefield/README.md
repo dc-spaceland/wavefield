@@ -1,4 +1,4 @@
-# Wavefield 0.34.0
+# Wavefield 0.35.0
 
 An original, restrained native Linux audio visualizer. A continuous,
 bipolar oscilloscope waveform has a bright cyan core, soft glow and fine
@@ -9,6 +9,15 @@ longer approach into the current wave, and the contact seam illuminates
 the grid lines that join it. The glow and electric corona use a small
 depth bias instead of a vertical offset, allowing nearby terrain to
 occlude the effect naturally (especially at extreme wave gain).
+New in 0.35: C or the **Cylindrical tunnel** option (Visual effects →
+Grid geometry) wraps the grid into a closed 360-degree cylinder, with the
+waveform following its circumference. Spectrum lanes are distributed evenly
+around the tunnel. Sparks, impact bursts and afterglow share the circular
+surface; motes drift inward from their collision sites. Recorded waveform and
+rotation history survives a geometry switch. Airborne motes from the previous
+geometry are cleared. Flat remains the default. Geometry persists in settings;
+`--cylinder` starts the tunnel directly, including in the headless preview.
+
 New in 0.34: Tab (or F2) opens or raises Settings from the visualizer.
 In Color palette, Export palette saves the current seven colors, including
 unsaved edits, as a portable Wavefield JSON file; Export all saves the named
@@ -230,7 +239,7 @@ dependencies:
 
 ```bash
 cd ~/Downloads
-sudo apt install ./wavefield_0.34.0-2_amd64.deb
+sudo apt install ./wavefield_0.35.0-1_amd64.deb
 ```
 
 Launch **Wavefield** from the Applications menu or run:
@@ -327,6 +336,7 @@ python wavefield.py --fullscreen --source YOUR_MONITOR_SOURCE
 - Tab or F2 (desktop mode): reopen or raise the settings window.
 - Space (desktop mode): pause or resume animation.
 - Q or Esc: quit.
+- C: switch between flat and cylindrical grid geometry.
 - G: toggle the grid.
 - E: toggle the electric filaments and impact rays (keep the glow and flash).
 - P: toggle floating motes.

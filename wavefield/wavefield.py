@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Wavefield v0.34 — a quiet, original audio-reactive OpenGL visualizer.
+"""Wavefield v0.35 — a quiet, original audio-reactive OpenGL visualizer.
 
 Ubuntu/PipeWire: captures the default output's monitor with parec.
 No audio is recorded to disk or sent over a network.
@@ -47,7 +47,12 @@ APPROACH_WIDTH = 4.2
 SCROLL_SPEED = 2.8
 FAR_Z = -42.0
 NEAR_Z = 10.0
-VERSION = "0.34.0"
+VERSION = "0.35.0"
+# The cylinder is viewed from inside, along the longitudinal axis.
+CYLINDER_RADIUS = 4.15
+CYLINDER_RELIEF = 2.40
+CYLINDER_HEIGHT_RESPONSE = 0.35
+CYLINDER_LANE_SCALE = 24.0 / 21.0
 MAX_ROLL = math.radians(24.0)
 WOBBLE_EDGE_BANDS = 4   # only the extreme low/high ends of the 21-lane spectrum
 WOBBLE_REST = 1.25     # let each accent breathe before accepting another
@@ -123,14 +128,17 @@ PALETTE_GLSL = make_palette_glsl()
 # samples also drive the height of the mesh, so they occupy the same space.
 PROJECTION = """
 uniform float aspect;
+#define CYLINDER_MODE_DECLARED
+uniform float cylinder_mode;
 vec4 project(vec3 p) {
-    vec3 eye = vec3(0.0, 4.7, 16.4);
-    vec3 forward = normalize(vec3(0.0, 0.9, 0.0) - eye);
+    bool tunnel = cylinder_mode > 0.5;
+    vec3 eye = tunnel ? vec3(0.0, 0.0, 12.5) : vec3(0.0, 4.7, 16.4);
+    vec3 forward = normalize((tunnel ? vec3(0.0) : vec3(0.0, 0.9, 0.0)) - eye);
     vec3 right = normalize(cross(forward, vec3(0, 1, 0)));
     vec3 up = cross(right, forward);
     vec3 rel = p - eye;
     float depth = dot(rel, forward);
-    float focal = 2.32;
+    float focal = tunnel ? 1.75 : 2.32;
     return vec4(
         dot(rel, right) * focal / aspect,
         dot(rel, up) * focal,
@@ -141,6 +149,9 @@ vec4 project(vec3 p) {
 """
 
 FIELD = """
+#ifndef CYLINDER_MODE_DECLARED
+uniform float cylinder_mode;
+#endif
 uniform sampler2D wave_tex;
 uniform sampler2D history_tex;
 uniform int history_head;
@@ -157,10 +168,23 @@ uniform float beat;
 uniform float live_roll;
 uniform float near_z;
 uniform float front_roll_delta;
+uniform float cylinder_radius;
+uniform float cylinder_relief;
+uniform float cylinder_height_response;
+uniform float cylinder_lane_scale;
+
+// The 24-unit source interval wraps exactly once. Positive waveform
+// height protrudes into the tunnel; a bounded radius prevents inversion.
+vec2 cylinder_cross_section(float x, float y, float angle) {
+    float theta = x * (6.283185307179586 / 24.0) - 1.5707963267948966 + angle;
+    float radius = cylinder_radius - cylinder_relief*tanh(y*cylinder_height_response);
+    return radius * vec2(cos(theta), sin(theta));
+}
 
 // Rotate a complete cross-section rigidly about the longitudinal axis.
 // Keep its z and local grid coordinates so the scrolling history is stable.
 vec3 rotated_row(float x, float y, float z, float angle) {
+    if (cylinder_mode > 0.5) return vec3(cylinder_cross_section(x, y, angle),z);
     float c = cos(angle), s = sin(angle);
     return vec3(x*c-y*s, x*s+y*c, z);
 }
@@ -284,6 +308,8 @@ void main() {
 GRID_FS = """
 #version 330
 uniform float scroll_offset;
+uniform float cylinder_mode;
+uniform float cylinder_lane_scale;
 uniform sampler2D ripple_tex;
 uniform sampler2D afterglow_tex;
 uniform float afterglow_enabled;
@@ -312,14 +338,17 @@ vec2 stripe_integral(vec2 q, vec2 half_width) {
 }
 
 void main() {
-    float edge = 1.0 - smoothstep(9.0, 12.0, abs(local_x));
+    bool tunnel = cylinder_mode > 0.5;
+    float edge = tunnel ? 1.0 : 1.0 - smoothstep(9.0, 12.0, abs(local_x));
+    // The 21 independent spectrum lanes occupy equal angles in the tunnel.
+    float wire_x = tunnel ? local_x/cylinder_lane_scale : local_x;
     float far_fade = smoothstep(-42.0, -16.0, world.z);
-    float near_fade = 1.0 - smoothstep(8.5, 10.0, world.z);
+    float near_fade = tunnel ? 1.0 : 1.0 - smoothstep(8.5, 10.0, world.z);
     float visibility = edge * far_fade * near_fade;
 
     // A world-space grid, not independent line segments. Analytic coverage
     // keeps the narrow lines readable even as they converge into the distance.
-    vec2 coord = vec2(local_x, world.z + scroll_offset);
+    vec2 coord = vec2(wire_x, world.z + scroll_offset);
     vec2 pixel = max(fwidth(coord), vec2(0.0001));
     // Thin near lines stay readable. When cells fit in only a few pixels,
     // gently remove contrast, rather than sampling an unresolved pattern.
@@ -334,14 +363,16 @@ void main() {
     // Shading makes signed valleys and hills legible instead of a tangle
     // of wires. With depth testing, far hills can't show through near hills.
     vec3 normal = normalize(cross(dFdx(world), dFdy(world)) + vec3(0.0, 1e-8, 0.0));
-    if (normal.y < 0.0) normal = -normal;
+    vec3 surface_up = tunnel ? vec3(-normalize(world.xy),0.0) : vec3(0.0,1.0,0.0);
+    if (dot(normal,surface_up) < 0.0) normal = -normal;
     float lighting = 0.35 + 0.65 * max(dot(normal, normalize(vec3(-0.45, 0.82, 0.35))), 0.0);
+    if (tunnel) lighting = 0.45 + 0.55 * max(dot(normal,surface_up),0.0);
     // Gradually soften high-contrast normal facets in the distant wake,
     // without altering the shape of any stamp.
     float distant_detail = smoothstep(-40.0, -20.0, world.z);
     lighting = mix(0.73, lighting, distant_detail);
     float imprint = clamp(0.72 * abs(stamp.r) + 0.34 * stamp.g + 0.40 * stamp.b, 0.0, 1.0);
-    float relief = clamp(abs(stamp.r)*1.5 + (1.0 - normal.y)*0.55*distant_detail, 0.0, 1.0);
+    float relief = clamp(abs(stamp.r)*1.5 + (1.0 - dot(normal,surface_up))*0.55*distant_detail, 0.0, 1.0);
     vec3 base = grid_tones[0];
     vec3 painted = mix(grid_tones[1],
                        grid_tones[2], clamp(stamp.b * 0.7, 0.0, 1.0));
@@ -374,13 +405,13 @@ void main() {
     // Sample only that lane's pulse texture row; neighboring wires remain
     // dark unless their own frequencies independently cross threshold.
     if (ripple_enabled > 0.5 && world.z >= wave_z) {
-        float lane = floor(local_x + 0.5) - float(spectrum_first_lane);
+        float lane = floor(wire_x + 0.5) - float(spectrum_first_lane);
         vec2 dimensions = vec2(textureSize(ripple_tex,0));
         if (lane >= 0.0 && lane < dimensions.y) {
             float distance = wave_z + ripple_distance - world.z;
             float u = (clamp(distance/ripple_distance, 0.0, 1.0)*(dimensions.x-1.0)+0.5)/dimensions.x;
             vec2 pulse = texture(ripple_tex, vec2(u,(lane+0.5)/dimensions.y)).rg;
-            float wire_px = abs(local_x - floor(local_x+0.5)) / pixel.x;
+            float wire_px = abs(wire_x - floor(wire_x+0.5)) / pixel.x;
             float scale = raster.y / 1080.0;
             float core = exp(-0.5 * pow(wire_px / max(0.8, 1.65*scale), 2.0));
             float halo = exp(-0.5 * pow(wire_px / max(1.7, 3.6*scale), 2.0));
@@ -396,13 +427,13 @@ void main() {
     // It is carried with the historical surface and fades in place,
     // rather than changing the recorded terrain or painting adjacent wires.
     if (afterglow_enabled > 0.5 && world.z < wave_z) {
-        float lane = floor(local_x + 0.5) - float(spectrum_first_lane);
+        float lane = floor(wire_x + 0.5) - float(spectrum_first_lane);
         vec2 dimensions = vec2(textureSize(afterglow_tex,0));
         float distance = wave_z - world.z;
         if (lane >= 0.0 && lane < dimensions.y && distance < afterglow_distance) {
             float u = ((distance/afterglow_distance)*(dimensions.x-1.0)+0.5)/dimensions.x;
             float charge = texture(afterglow_tex,vec2(u,(lane+0.5)/dimensions.y)).r;
-            float wire_px = abs(local_x - floor(local_x+0.5)) / pixel.x;
+            float wire_px = abs(wire_x - floor(wire_x+0.5)) / pixel.x;
             float scale = raster.y / 1080.0;
             float core = exp(-0.5*pow(wire_px/max(.65,1.0*scale),2.0));
             float halo = exp(-0.5*pow(wire_px/max(1.5,3.0*scale),2.0));
@@ -446,7 +477,7 @@ void main() {
     // seam without lifting the waveform in world space.
     p.z -= 0.00016 * p.w;
     gl_Position = p;
-    edge = 1.0 - smoothstep(9.6, 12.0, abs(x));
+    edge = cylinder_mode > 0.5 ? 1.0 : 1.0 - smoothstep(9.6, 12.0, abs(x));
 }
 """
 
@@ -512,7 +543,8 @@ out float seed;
 flat out vec3 hue;
 """ + PROJECTION + FIELD + PALETTE_GLSL + """
 void main() {
-    float x = in_impact.x;
+    float lane_x = in_impact.x;
+    float x = cylinder_mode > 0.5 ? lane_x*cylinder_lane_scale : lane_x;
     // Read the same live stamp as the waveform ribbon. The burst remains
     // exactly on the crossing point even as the waveform and gain change.
     vec4 p = project(rotated_row(x, surface_height(x, wave_z), wave_z, live_roll));
@@ -520,9 +552,9 @@ void main() {
     gl_Position = p;
     gl_PointSize = max(12.0, 108.0 * raster.y / 1080.0);
     age = in_impact.y;
-    power = in_impact.z * (1.0-smoothstep(9.6,12.0,abs(x)));
+    power = in_impact.z * (cylinder_mode > 0.5 ? 1.0 : 1.0-smoothstep(9.6,12.0,abs(x)));
     seed = in_impact.w;
-    hue = spectrum_color(x-float(spectrum_first_lane));
+    hue = spectrum_color(lane_x-float(spectrum_first_lane));
 }
 """
 
@@ -1118,6 +1150,13 @@ def rotate_cross_section(x: float, y: float, angle: float) -> tuple[float, float
     return x*c-y*s, x*s+y*c
 
 
+def cylinder_cross_section(x: float, y: float, angle: float) -> tuple[float, float]:
+    """CPU counterpart of the exact GLSL tunnel mapping (for mote births)."""
+    theta = x * (math.tau / 24.0) - math.pi/2 + angle
+    radius = CYLINDER_RADIUS - CYLINDER_RELIEF*math.tanh(y*CYLINDER_HEIGHT_RESPONSE)
+    return radius*math.cos(theta), radius*math.sin(theta)
+
+
 class WaveHistory:
     """Fixed-rate circular history of the height, color and orientation of each row."""
 
@@ -1327,7 +1366,8 @@ class ParticleField:
         return xyz
 
     def update(self, dt: float, now: float, wave_z: float, features: Features,
-               gain: float = 1.0, arrivals: tuple | list = (), roll: float = 0.0):
+               gain: float = 1.0, arrivals: tuple | list = (), roll: float = 0.0,
+               cylinder_mode: bool = False):
         self.life = np.maximum(0, self.life-dt)
         # Collisions, not peaks or bass, create the floating motes. Sample
         # the actual tapered waveform at the same x as the impact shader.
@@ -1338,16 +1378,25 @@ class ParticleField:
                 if not len(free):
                     break
                 i = int(free[0])
-                sample = np.clip((x+12.0)/24.0*(WAVE_POINTS-1),0,WAVE_POINTS-1)
+                surface_x = x * CYLINDER_LANE_SCALE if cylinder_mode else x
+                sample = np.clip((surface_x+12.0)/24.0*(WAVE_POINTS-1),0,WAVE_POINTS-1)
                 lo = int(sample)
                 hi = min(lo+1,WAVE_POINTS-1)
                 y = float(profile[lo]*(1-(sample-lo)) + profile[hi]*(sample-lo))*HEIGHT_SCALE
-                self.birth[i] = (*rotate_cross_section(x,y,roll), wave_z)
+                birth = cylinder_cross_section(surface_x,y,roll) if cylinder_mode else rotate_cross_section(x,y,roll)
+                self.birth[i] = (*birth, wave_z)
                 # Keep the calm behavior; the bright jagged impact is
                 # separate. One soft mote per accepted spark collision.
                 self.velocity[i] = (self.rng.uniform(-0.24,0.24),
                                     self.rng.uniform(0.42,0.83),
                                     self.rng.uniform(-0.85,-0.40))
+                if cylinder_mode:
+                    # Drift into the tunnel, away from its lit wall, in
+                    # world coordinates; later turns cannot rotate old motes.
+                    outward = np.asarray(birth)/math.hypot(*birth)
+                    tangent = np.array((-outward[1],outward[0]))
+                    v = -outward * (self.velocity[i,1]*0.70) + tangent*self.velocity[i,0]
+                    self.velocity[i,:2] = v
                 self.life[i] = self.max_life[i] = self.rng.uniform(5.5,7.5)
                 self.phase[i] = self.rng.uniform(0,2*math.pi)
                 self.hue_phase[i] = self.rng.uniform(0,2*math.pi)
@@ -1405,6 +1454,7 @@ class Renderer:
         self.history = WaveHistory()
         self.orientation = MusicOrientation()
         self.twist_enabled = twist_enabled
+        self._cylinder_mode = False
         self.ripples = SpectrumPulses()
         self.ripple_tex = ctx.texture((RIPPLE_SAMPLES,SPECTRUM_LANES),2,dtype="f4")
         self.ripple_tex.filter = gl.LINEAR, gl.LINEAR
@@ -1463,6 +1513,22 @@ class Renderer:
         self.palette = None
         self.set_palette(default_palette())
 
+    @property
+    def cylinder_mode(self):
+        return self._cylinder_mode
+
+    @cylinder_mode.setter
+    def cylinder_mode(self, enabled):
+        enabled = bool(enabled)
+        if enabled == self._cylinder_mode:
+            return
+        self._cylinder_mode = enabled
+        # Already airborne particles live in world space, not the grid.
+        # Drop only those motes from the previous geometry; the history,
+        # orientation clock, active pulses and afterglow stay untouched.
+        self.particles.life.fill(0)
+        self.particle_data = np.empty((0,6), dtype="f4")
+
     def set_palette(self, palette):
         palette = validated_palette(palette)
         if palette == self.palette:
@@ -1504,7 +1570,8 @@ class Renderer:
         return dict(grid=self.grid_enabled, electric=self.electric_enabled,
                     pulses=sparks, impacts=sparks and self.impacts_enabled,
                     afterglow=sparks and self.afterglow_enabled,
-                    motes=sparks and self.particles_enabled, twist=self.twist_enabled)
+                    motes=sparks and self.particles_enabled, twist=self.twist_enabled,
+                    cylinder=self.cylinder_mode)
 
     def advance_history(self, t: float, f: Features) -> None:
         roll = self.orientation.advance(t, f, self.twist_enabled)
@@ -1521,7 +1588,8 @@ class Renderer:
         arrivals = self.ripples.arrivals if collisions else ()
         glow_arrivals = self.ripples.arrived_events if collisions else ()
         self.afterglow_tex.write(self.afterglow.advance(t,glow_arrivals).tobytes())
-        self.particle_data = self.particles.update(particle_dt, t, WAVE_Z, f, self.gain, arrivals, roll)
+        self.particle_data = self.particles.update(particle_dt, t, WAVE_Z, f, self.gain, arrivals, roll,
+                                                   self.cylinder_mode)
         self.particle_time = t
         raw = f.wave if f.raw_wave is None else f.raw_wave
         live = np.column_stack((self.history.current, stamped_wave(raw, self.gain))).astype("f4")
@@ -1555,6 +1623,9 @@ class Renderer:
         self.afterglow_tex.use(3)
         effects = self.effective_effects()
         uniforms = dict(aspect=output[0] / output[1], wave_z=wave_z,
+                        cylinder_mode=float(self.cylinder_mode), cylinder_radius=CYLINDER_RADIUS,
+                        cylinder_relief=CYLINDER_RELIEF, cylinder_height_response=CYLINDER_HEIGHT_RESPONSE,
+                        cylinder_lane_scale=CYLINDER_LANE_SCALE,
                         height_scale=HEIGHT_SCALE, approach_width=APPROACH_WIDTH,
                         live_roll=math.remainder(self.history.current_roll, math.tau), near_z=NEAR_Z,
                         front_roll_delta=self.orientation.front_delta,
@@ -1636,14 +1707,16 @@ def parse_args():
     p.add_argument("--demo", action="store_true", help="synthetic visual test; no audio capture")
     p.add_argument("--fps", type=int, choices=range(15, 121), default=30, metavar="15..120")
     p.add_argument("--render-height", type=int, choices=(540, 720, 900, 1080), default=1080)
+    p.add_argument("--cylinder", action="store_true", help="start with the grid wrapped into a cylindrical tunnel")
     p.add_argument("--preview", type=Path, help="render a synthetic PCM-driven PNG using headless EGL and quit")
     p.add_argument("--version", action="version", version=VERSION)
     return p.parse_args()
 
 
-def preview(path: Path, max_height: int):
+def preview(path: Path, max_height: int, cylinder_mode: bool = False):
     ctx = gl.create_standalone_context(require=330, backend="egl")
     renderer = Renderer(ctx, max_height)
+    renderer.cylinder_mode = cylinder_mode
     output = (1920, 1080)
     tex = ctx.texture(output, 4)
     fbo = ctx.framebuffer([tex])
@@ -1737,13 +1810,14 @@ def run(args):
     renderer = None
     try:
         renderer = Renderer(ctx, args.render_height)
+        renderer.cylinder_mode = args.cylinder
         if args.demo:
             print("Demo mode: synthetic waveform, no audio input.")
         else:
             src = source_name(args.source)
             capture = AudioCapture(src)
             print(f"Capturing system audio: {src}")
-        print("F11 fullscreen | G grid | E electric | P motes | R spectrum pulses | T twist | S test spin | Up/Down sensitivity | F1 stats | Q/Esc quit")
+        print("F11 fullscreen | G grid | E electric | P motes | R spectrum pulses | C cylinder | T twist | S test spin | Up/Down sensitivity | F1 stats | Q/Esc quit")
         analyzer = AudioAnalyzer()
         print("Wave/terrain smoothing: Light | Electric sizzle: Off (unfiltered audio)")
         clock = pygame.time.Clock()
@@ -1770,6 +1844,8 @@ def run(args):
                         renderer.particles_enabled = not renderer.particles_enabled
                     elif e.key == pygame.K_r:
                         renderer.ripple_enabled = not renderer.ripple_enabled
+                    elif e.key == pygame.K_c:
+                        renderer.cylinder_mode = not renderer.cylinder_mode
                     elif e.key == pygame.K_t:
                         renderer.twist_enabled = not renderer.twist_enabled
                         print(f"Music twist: {'On' if renderer.twist_enabled else 'Off'}")
@@ -1814,7 +1890,7 @@ def main():
         return
     try:
         if args.preview:
-            preview(args.preview, args.render_height)
+            preview(args.preview, args.render_height, args.cylinder)
         elif args.app:
             import sys
             from app_runtime import run_desktop

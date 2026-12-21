@@ -878,6 +878,75 @@ class OrientationTests(unittest.TestCase):
             ctx.release()
 
 
+class CylinderTests(unittest.TestCase):
+    def test_closed_ring_uniform_lanes_and_bounded_relief(self):
+        for roll in (0., .9, math.tau+1.2):
+            np.testing.assert_allclose(wf.cylinder_cross_section(-12,0,roll),
+                                        wf.cylinder_cross_section(12,0,roll),atol=1e-6)
+            lanes=np.arange(SPECTRUM_FIRST_LANE,SPECTRUM_FIRST_LANE+SPECTRUM_LANES)
+            positions=np.array([wf.cylinder_cross_section(x*wf.CYLINDER_LANE_SCALE,0,roll)
+                                for x in lanes])
+            chords=np.linalg.norm(np.roll(positions,-1,axis=0)-positions,axis=1)
+            np.testing.assert_allclose(chords,2*wf.CYLINDER_RADIUS*np.sin(np.pi/SPECTRUM_LANES),atol=1e-6)
+        self.assertLess(math.hypot(*wf.cylinder_cross_section(3,2,0)),wf.CYLINDER_RADIUS)
+        self.assertGreater(math.hypot(*wf.cylinder_cross_section(3,-2,0)),wf.CYLINDER_RADIUS)
+        self.assertGreater(math.hypot(*wf.cylinder_cross_section(3,100,0)),1.)
+
+    def test_cylinder_motes_are_born_on_wire_and_drift_inward(self):
+        particles=ParticleField()
+        profile=np.linspace(-.7,.9,WAVE_POINTS,dtype="f4")
+        f=Features(profile,.7,.8,0,False,.1)
+        lane_x, roll=8.,.7
+        particles.update(0,0,WAVE_Z,f,1.3,[(lane_x,1.)],roll,True)
+        x=lane_x*wf.CYLINDER_LANE_SCALE
+        y=np.interp(x,np.linspace(-12,12,WAVE_POINTS),stamped_wave(profile,1.3))*HEIGHT_SCALE
+        expected=wf.cylinder_cross_section(x,y,roll)
+        np.testing.assert_allclose(particles.birth[0],(*expected,WAVE_Z),atol=1e-6)
+        self.assertLess(np.dot(particles.birth[0,:2],particles.velocity[0,:2]),0)
+        particles.update(.5,.5,WAVE_Z,f,1.3,[],roll+1.5,True)
+        np.testing.assert_allclose(particles.birth[0],(*expected,WAVE_Z),atol=1e-6)
+
+    def test_toggle_reprojects_history_without_resetting_it(self):
+        try:
+            ctx=gl.create_standalone_context(require=330,backend="egl")
+        except Exception as exc:
+            self.skipTest(f"No headless EGL context: {exc}")
+        try:
+            r=Renderer(ctx,540)
+            target=ctx.simple_framebuffer((960,540))
+            for i in range(75):
+                t=i/STAMP_HZ
+                f=demo_features(t,max(0,t-1/STAMP_HZ))
+                r.advance_history(t,f)
+            r.render((960,540),t,0,f,target)
+            flat=target.read()
+            rows,rolls=r.history.rows.copy(),r.history.rolls.copy()
+            clock=(r.history.head,r.history.count,r.history.tick,r.history.current_roll)
+            r.cylinder_mode=True
+            r.render((960,540),t,0,f,target)
+            self.assertNotEqual(flat,target.read())
+            np.testing.assert_array_equal(r.history.rows,rows)
+            np.testing.assert_array_equal(r.history.rolls,rolls)
+            self.assertEqual(clock,(r.history.head,r.history.count,r.history.tick,r.history.current_roll))
+            r.cylinder_mode=False
+            r.render((960,540),t,0,f,target)
+            # World-space motes are deliberately discarded on geometry change.
+            # Compare with a flat frame with motes disabled in both modes.
+            r.particles_enabled=False
+            r.render((960,540),t,0,f,target)
+            flat=target.read()
+            r.cylinder_mode=True
+            r.render((960,540),t,0,f,target)
+            self.assertNotEqual(flat,target.read())
+            r.cylinder_mode=False
+            r.render((960,540),t,0,f,target)
+            self.assertEqual(flat,target.read())
+            self.assertEqual(ctx.error,"GL_NO_ERROR")
+            target.release()
+        finally:
+            ctx.release()
+
+
 class RenderTests(unittest.TestCase):
     def test_visible_particle_layer(self):
         try:
@@ -1396,17 +1465,27 @@ class RenderTests(unittest.TestCase):
                 program.release()
                 return clip
 
-            for angle in (r.history.current_roll, np.pi/2, np.pi, 2*np.pi+.34):
-                uniforms["live_roll"] = angle
-                grid = positions(GRID_VS, "in_xz", np.column_stack((xs, np.full_like(xs, WAVE_Z))))
-                trace = positions(WAVE_VS, "in_x_side", np.column_stack((xs, np.zeros_like(xs))))
-                np.testing.assert_allclose(grid[:, [0,1,3]], trace[:, [0,1,3]], atol=1e-5)
-                # Only the deliberately small clip-space depth bias differs.
-                np.testing.assert_allclose(trace[:,2], grid[:,2] - 0.00016*grid[:,3], atol=3e-6)
-                impact = positions(wf.IMPACT_VS, "in_impact",
-                                   np.column_stack((xs, np.zeros_like(xs), np.ones_like(xs), np.zeros_like(xs))))
-                np.testing.assert_allclose(grid[:, [0,1,3]], impact[:, [0,1,3]], atol=1e-5)
-                np.testing.assert_allclose(impact[:,2], grid[:,2] - 0.00024*grid[:,3], atol=3e-6)
+            uniforms.update(cylinder_radius=wf.CYLINDER_RADIUS,cylinder_relief=wf.CYLINDER_RELIEF,
+                            cylinder_height_response=wf.CYLINDER_HEIGHT_RESPONSE,
+                            cylinder_lane_scale=wf.CYLINDER_LANE_SCALE)
+            lane_xs=xs.copy()
+            for cylinder in (False,True):
+                uniforms["cylinder_mode"]=float(cylinder)
+                xs=lane_xs*wf.CYLINDER_LANE_SCALE if cylinder else lane_xs
+                for angle in (r.history.current_roll, np.pi/2, np.pi, 2*np.pi+.34):
+                    uniforms["live_roll"] = angle
+                    grid = positions(GRID_VS, "in_xz", np.column_stack((xs, np.full_like(xs, WAVE_Z))))
+                    trace = positions(WAVE_VS, "in_x_side", np.column_stack((xs, np.zeros_like(xs))))
+                    np.testing.assert_allclose(grid[:, [0,1,3]], trace[:, [0,1,3]], atol=1e-5)
+                    np.testing.assert_allclose(trace[:,2], grid[:,2] - 0.00016*grid[:,3], atol=3e-6)
+                    impact = positions(wf.IMPACT_VS, "in_impact",
+                                       np.column_stack((lane_xs, np.zeros_like(xs), np.ones_like(xs), np.zeros_like(xs))))
+                    np.testing.assert_allclose(grid[:, [0,1,3]], impact[:, [0,1,3]], atol=1e-5)
+                    np.testing.assert_allclose(impact[:,2], grid[:,2] - 0.00024*grid[:,3], atol=3e-6)
+            # Exact closure at both ends; the waveform and wall have no gap.
+            xs=np.array([-12.,12.],dtype="f4")
+            grid=positions(GRID_VS,"in_xz",np.column_stack((xs,np.full_like(xs,WAVE_Z))))
+            np.testing.assert_allclose(grid[0],grid[1],atol=1e-5)
             self.assertEqual(ctx.error, "GL_NO_ERROR")
             target.release()
         finally:

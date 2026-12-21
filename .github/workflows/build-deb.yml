@@ -93,15 +93,17 @@ jobs:
           expected=$(/usr/bin/python3 "$GITHUB_WORKSPACE/scripts/version.py" --app)
           test "$(wavefield --version)" = "$expected"
           wavefield --preview "$RUNNER_TEMP/wavefield-preview.png" --render-height 720
-          /usr/bin/python3 - "$RUNNER_TEMP/wavefield-preview.png" <<'PY'
+          wavefield --cylinder --preview "$RUNNER_TEMP/wavefield-cylinder.png" --render-height 720
+          /usr/bin/python3 - "$RUNNER_TEMP/wavefield-preview.png" "$RUNNER_TEMP/wavefield-cylinder.png" <<'PY'
           from pathlib import Path
           import struct, sys
-          path = Path(sys.argv[1])
-          data = path.read_bytes()
-          assert data[:8] == b"\x89PNG\r\n\x1a\n" and len(data) > 10000
-          width, height = struct.unpack(">II", data[16:24])
-          assert width >= 960 and height >= 540, (width, height)
-          print(f"Installed rendering smoke test: {width}x{height}")
+          for filename in sys.argv[1:]:
+              path = Path(filename)
+              data = path.read_bytes()
+              assert data[:8] == b"\x89PNG\r\n\x1a\n" and len(data) > 10000
+              width, height = struct.unpack(">II", data[16:24])
+              assert width >= 960 and height >= 540, (width, height)
+              print(f"Installed rendering smoke test ({path.name}): {width}x{height}")
           PY
 
       - name: Upload validated Debian package and checksum

@@ -6,7 +6,9 @@ pulses travel up the grid, hit the waveform, and burst into electrical arcs,
 glowing traces and floating motes. Musical intensity drives twist and full
 revolutions while previously recorded terrain keeps its orientation.
 
-![Wavefield rendered with synthetic audio](docs/wavefield-preview.png)
+![Wavefield flat plane with synthetic audio](docs/wavefield-preview.png)
+
+![Wavefield cylindrical tunnel with synthetic audio](docs/wavefield-cylinder.png)
 
 ## Download and install
 
@@ -18,7 +20,7 @@ From your Downloads directory:
 
 ```bash
 sha256sum -c SHA256SUMS
-sudo apt install ./wavefield_0.34.0-2_amd64.deb
+sudo apt install ./wavefield_0.35.0-1_amd64.deb
 wavefield
 ```
 
@@ -35,6 +37,7 @@ disk or sent over the network.
 - Windowed startup; fullscreen on a selected display (F11).
 - Live display, audio, playback, effects, rendering and rotation settings
   (Tab or F2).
+- Switch between a flat grid and a closed 360° cylindrical tunnel (C or Visual effects → Grid geometry).
 - Music-driven spin frequency and speed, with randomized clockwise and
   counterclockwise turns.
 - Customizable waveform/grid/frequency-band colors; save named palettes

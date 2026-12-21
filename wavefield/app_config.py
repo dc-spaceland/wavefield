@@ -19,6 +19,7 @@ SPIN_SPEED_DEFAULT = 1.0
 SPIN_SPEED_RANGE = (.5, 2.0)
 SPIN_DURATION_RANGE = (4.5, 7.5)
 EFFECTS = {
+    "cylinder": "Cylindrical tunnel",
     "grid": "Grid terrain",
     "electric": "Electrical sizzle",
     "pulses": "Spectrum sparks",
@@ -37,6 +38,7 @@ class Settings:
     fps: int = 30
     render_height: int = 1080
     gain: float = 1.0
+    cylinder: bool = False
     grid: bool = True
     electric: bool = True
     pulses: bool = True
