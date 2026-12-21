@@ -52,11 +52,35 @@ jobs:
         working-directory: wavefield
         run: |
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" /usr/bin/python3.12 - <<'PY'
+          import subprocess, sys, unittest
+
+          def cases(suite):
+              for item in suite:
+                  if isinstance(item, unittest.TestSuite):
+                      yield from cases(item)
+                  else:
+                      yield item.id()
+
+          ids = list(cases(unittest.defaultTestLoader.loadTestsFromNames(
+              ["test_wavefield", "test_app"])))
+          desktop = [name for name in ids if name.startswith("test_app.OffscreenAppTests.")]
+          headless = [name for name in ids if name not in desktop]
+          assert headless and desktop, "Expected both headless and desktop tests"
+          print(f"Discovered {len(ids)} tests: {len(headless)} headless, "
+                f"{len(desktop)} desktop", flush=True)
+
+          # EGL and SDL/GLX can leave incompatible current contexts in a process.
+          # Run the headless suite separately, then each real-window test in
+          # a fresh interpreter. A failure, skipped test, or crash still fails CI.
+          runner = """
           import sys, unittest
-          suite = unittest.defaultTestLoader.loadTestsFromNames(["test_wavefield", "test_app"])
+          suite = unittest.defaultTestLoader.loadTestsFromNames(sys.argv[1:])
           result = unittest.TextTestRunner(verbosity=2).run(suite)
-          if result.skipped or not result.wasSuccessful():
-              sys.exit("Tests failed or were skipped; refusing to release")
+          if result.skipped or not result.wasSuccessful() or result.testsRun != len(sys.argv) - 1:
+              sys.exit("Tests failed, were skipped, or were missing; refusing to release")
+          """
+          for group in [headless, *([name] for name in desktop)]:
+              subprocess.run([sys.executable, "-c", runner, *group], check=True)
           PY
         env:
           SDL_VIDEODRIVER: x11
