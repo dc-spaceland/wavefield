@@ -37,7 +37,7 @@ jobs:
       - name: Build package and validate desktop entry
         run: |
           sudo apt-get update
-          sudo apt-get install -y desktop-file-utils xvfb xauth
+          sudo apt-get install -y desktop-file-utils xvfb xauth x11-utils libglib2.0-bin
           desktop-file-validate packaging/wavefield.desktop
           ./build_deb.sh
           dpkg-deb --info dist/*.deb
@@ -86,15 +86,22 @@ jobs:
           SDL_VIDEODRIVER: x11
           WAVEFIELD_TEST_SDL_DRIVER: x11
 
+      - name: Launch installed desktop application and check its window identity
+        run: |
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" /usr/bin/python3.12 scripts/check_desktop_launch.py
+        env:
+          SDL_VIDEODRIVER: x11
+
       - name: Check installed command and headless rendering
         working-directory: /tmp
         shell: bash
         run: |
           expected=$(/usr/bin/python3 "$GITHUB_WORKSPACE/scripts/version.py" --app)
           test "$(wavefield --version)" = "$expected"
-          wavefield --preview "$RUNNER_TEMP/wavefield-preview.png" --render-height 720
-          wavefield --cylinder --preview "$RUNNER_TEMP/wavefield-cylinder.png" --render-height 720
-          /usr/bin/python3 - "$RUNNER_TEMP/wavefield-preview.png" "$RUNNER_TEMP/wavefield-cylinder.png" <<'PY'
+          for geometry in flat thistledown vortex helix fracture event-horizon; do
+            wavefield --"$geometry" --preview "$RUNNER_TEMP/wavefield-$geometry.png" --render-height 720
+          done
+          /usr/bin/python3 - "$RUNNER_TEMP"/wavefield-*.png <<'PY'
           from pathlib import Path
           import struct, sys
           for filename in sys.argv[1:]:

@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.37.0 — six geometry modes and desktop polish
+
+- Add Vortex, Helix, Fracture and Event Horizon; retire the exterior Cylinder.
+- Preserve the original flat and inside-tunnel modes, including saved preferences.
+- Unified CPU/GPU mapping for the surface, waveform, sparks, impacts, afterglow and motes.
+- All six geometries are selectable live and through command-line preview options.
+- New Wavefield app icon at eight sizes, applied to the application menu,
+  dock, visualizer and settings windows with a shared window class.
+- Debian packaging revision 2: graphical launcher and icon smoke checks.
+- Test geometry switching, CPU/GPU consistency, lane alignment and quiet reassembly.
+
+## 0.36.0 — unpublished experiment
+
+- Add exterior Cylinder geometry with an outward-rising, closed waveform.
+- Rename the original inward-facing tunnel to Thistledown.
+- Attach sparks, bursts, afterglow and outward-drifting motes to the exterior.
+- Live three-mode selector and C shortcut; preserve recorded waveform and roll.
+- Migrate existing tunnel preferences to Thistledown; add startup/preview flags.
+- Validate all three geometries in automated rendering checks.
+
 ## 0.35.0
 
 - Live and persistent cylindrical tunnel mode with a closed circular waveform.

@@ -27,7 +27,8 @@ existing remote after checking its contents. Do not force-push.
 The workflow runs on pushes to `main`, pull requests, manual runs, and
 version tag pushes. It builds the Debian package on Ubuntu 24.04 amd64,
 installs it with APT, verifies a software EGL context, runs both regression
-suites under Xvfb, checks the installed launcher, renders a synthetic PNG,
+suites under Xvfb, launches the installed graphical desktop entry and
+verifies both windows' icon and class, renders PNGs for all six modes,
 and validates SHA-256. Successful builds provide a downloadable Actions
 artifact. A push of a matching version tag then publishes the tested
 package and checksum as Release assets. An existing release is not

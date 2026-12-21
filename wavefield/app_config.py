@@ -18,8 +18,9 @@ SPIN_REST_RANGE = (0, 60)
 SPIN_SPEED_DEFAULT = 1.0
 SPIN_SPEED_RANGE = (.5, 2.0)
 SPIN_DURATION_RANGE = (4.5, 7.5)
+GEOMETRIES = ("flat", "thistledown", "vortex", "helix", "fracture", "event-horizon")
+GEOMETRY_LABELS = dict(zip(GEOMETRIES, ("Flat", "Thistledown", "Vortex", "Helix", "Fracture", "Event Horizon")))
 EFFECTS = {
-    "cylinder": "Cylindrical tunnel",
     "grid": "Grid terrain",
     "electric": "Electrical sizzle",
     "pulses": "Spectrum sparks",
@@ -38,7 +39,7 @@ class Settings:
     fps: int = 30
     render_height: int = 1080
     gain: float = 1.0
-    cylinder: bool = False
+    geometry: str = "flat"
     grid: bool = True
     electric: bool = True
     pulses: bool = True
@@ -63,6 +64,8 @@ class Settings:
                 valid = True
             elif name == "palette_name":
                 valid = isinstance(value,str) and (value=="" or value in PALETTE_PRESETS or value in self.custom_palettes)
+            elif name == "geometry":
+                valid = isinstance(value, str) and value in GEOMETRIES
             elif name in EFFECTS:
                 valid = type(value) is bool
             elif name == "audio_mode":
@@ -174,6 +177,13 @@ class SettingsStore:
                 data=json.load(fh)
                 if isinstance(data,dict):
                     result.custom_palettes=validated_catalog(data.get("custom_palettes"))
+                    # Version 0.35 used a single tunnel boolean. Preserve
+                    # that exact geometry when opening older preferences.
+                    if "geometry" not in data and type(data.get("cylinder")) is bool:
+                        data["geometry"] = "thistledown" if data["cylinder"] else "flat"
+                    # Retire the experimental exterior cylinder without losing preferences.
+                    if data.get("geometry") == "cylinder":
+                        data["geometry"] = "thistledown"
                     result.update(data)
                     # Migrate the original unnamed palette from older releases.
                     if "palette_name" not in data or (

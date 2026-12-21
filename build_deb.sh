@@ -11,16 +11,21 @@ stage="$(mktemp -d)"
 chmod 755 "$stage"
 trap 'rm -rf "$stage"' EXIT HUP INT TERM
 install -d "$stage/DEBIAN" "$stage/usr/bin" "$stage/usr/lib/wavefield" \
-    "$stage/usr/share/applications" "$stage/usr/share/icons/hicolor/256x256/apps" \
+    "$stage/usr/share/applications" \
     "$stage/usr/share/doc/wavefield"
 install -m 644 packaging/control "$stage/DEBIAN/control"
 install -m 755 packaging/wavefield "$stage/usr/bin/wavefield"
 install -m 644 packaging/wavefield.desktop "$stage/usr/share/applications/wavefield.desktop"
-install -m 644 packaging/wavefield.png "$stage/usr/share/icons/hicolor/256x256/apps/wavefield.png"
+for size in 16 24 32 48 64 128 256 512; do
+    dimensions="${size}x${size}"
+    icon="packaging/icons/$dimensions/wavefield.png"
+    if [ "$size" = 256 ]; then icon=packaging/wavefield.png; fi
+    install -D -m 644 "$icon" "$stage/usr/share/icons/hicolor/$dimensions/apps/wavefield.png"
+done
 install -m 644 packaging/copyright "$stage/usr/share/doc/wavefield/copyright"
 install -m 644 LICENSE "$stage/usr/share/doc/wavefield/LICENSE"
 install -m 644 wavefield/README.md "$stage/usr/share/doc/wavefield/README.md"
-install -m 644 wavefield/wavefield.py wavefield/app_config.py wavefield/app_runtime.py wavefield/settings_ui.py wavefield/palettes.py "$stage/usr/lib/wavefield/"
+install -m 644 wavefield/wavefield.py wavefield/app_config.py wavefield/app_identity.py wavefield/app_runtime.py wavefield/settings_ui.py wavefield/palettes.py "$stage/usr/lib/wavefield/"
 printf 'Installed-Size: %s\n' "$(du -sk "$stage/usr" | cut -f1)" >> "$stage/DEBIAN/control"
 # A fixed source commit timestamp yields deterministic package timestamps.
 if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then

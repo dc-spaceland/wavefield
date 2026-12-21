@@ -1,5 +1,7 @@
 # Wavefield
 
+<img src="packaging/wavefield.png" width="96" alt="Wavefield icon">
+
 An original native Linux music visualizer. A luminous oscilloscope waveform
 forms the leading edge of a scrolling 3D spectral terrain. Independent light
 pulses travel up the grid, hit the waveform, and burst into electrical arcs,
@@ -8,7 +10,14 @@ revolutions while previously recorded terrain keeps its orientation.
 
 ![Wavefield flat plane with synthetic audio](docs/wavefield-preview.png)
 
-![Wavefield cylindrical tunnel with synthetic audio](docs/wavefield-cylinder.png)
+![Wavefield Thistledown tunnel with synthetic audio](docs/wavefield-thistledown.png)
+
+### More visualization modes
+
+![Wavefield Vortex](docs/wavefield-vortex.png)
+![Wavefield Helix](docs/wavefield-helix.png)
+![Wavefield Fracture](docs/wavefield-fracture.png)
+![Wavefield Event Horizon](docs/wavefield-event-horizon.png)
 
 ## Download and install
 
@@ -20,9 +29,16 @@ From your Downloads directory:
 
 ```bash
 sha256sum -c SHA256SUMS
-sudo apt install ./wavefield_0.35.0-1_amd64.deb
-wavefield
 ```
+
+```bash
+sudo apt install ./wavefield_0.37.0-2_amd64.deb
+```
+
+After installing, open **Show Apps** (or press Super and search for
+**Wavefield**) and click its icon. Right-click the running app in the
+dock and choose **Pin to Dash** or **Add to Favorites** to keep it there.
+The terminal command `wavefield` also remains available.
 
 APT installs the required Ubuntu-provided Python 3.12, NumPy, pygame,
 ModernGL, glcontext and audio/graphics packages. No Python virtual
@@ -37,7 +53,7 @@ disk or sent over the network.
 - Windowed startup; fullscreen on a selected display (F11).
 - Live display, audio, playback, effects, rendering and rotation settings
   (Tab or F2).
-- Switch between a flat grid and a closed 360° cylindrical tunnel (C or Visual effects → Grid geometry).
+- Choose Flat, Thistledown, Vortex, Helix, Fracture, or Event Horizon live with C or Visual effects → Grid geometry.
 - Music-driven spin frequency and speed, with randomized clockwise and
   counterclockwise turns.
 - Customizable waveform/grid/frequency-band colors; save named palettes
@@ -53,9 +69,15 @@ On Ubuntu 24.04, install the same system dependencies as the public package:
 
 ```bash
 sudo apt update
+```
+
+```bash
 sudo apt install python3.12 python3-tk python3-numpy python3-pygame \
   python3-moderngl python3-glcontext pulseaudio-utils libgl1 libegl1 \
   libgl1-mesa-dri xvfb xauth desktop-file-utils
+```
+
+```bash
 cd wavefield
 /usr/bin/python3.12 wavefield.py --app --demo
 ```

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Wavefield v0.35 — a quiet, original audio-reactive OpenGL visualizer.
+"""Wavefield v0.37 — a quiet, original audio-reactive OpenGL visualizer.
 
 Ubuntu/PipeWire: captures the default output's monitor with parec.
 No audio is recorded to disk or sent over a network.
@@ -18,6 +18,12 @@ import threading
 import time
 from dataclasses import dataclass
 
+from app_identity import APP_WM_CLASS, icon_path
+
+# SDL and the independent Tk settings window advertise the same launcher
+# identity, so X11/XWayland desktops group both under the Wavefield icon.
+os.environ["SDL_VIDEO_X11_WMCLASS"] = APP_WM_CLASS
+os.environ["SDL_VIDEO_WAYLAND_WMCLASS"] = "wavefield"
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 os.environ.setdefault("SDL_VIDEODRIVER", "x11")
 # Never let SDL minimize a fullscreen visualization just because another
@@ -30,7 +36,7 @@ import pygame
 
 from palettes import (BAND_KEYS, DEFAULT_PALETTE, WAVE_TONES, GRID_TONES,
                       default_palette, validated_palette, shade_tones, rgb)
-from app_config import SPIN_REST_DEFAULT, SPIN_SPEED_DEFAULT, SPIN_DURATION_RANGE
+from app_config import SPIN_REST_DEFAULT, SPIN_SPEED_DEFAULT, SPIN_DURATION_RANGE, GEOMETRIES
 
 RATE = 48_000
 CHUNK = 512
@@ -47,8 +53,8 @@ APPROACH_WIDTH = 4.2
 SCROLL_SPEED = 2.8
 FAR_Z = -42.0
 NEAR_Z = 10.0
-VERSION = "0.35.0"
-# The cylinder is viewed from inside, along the longitudinal axis.
+VERSION = "0.37.0"
+# Closed geometries share the same evenly spaced spectrum lanes.
 CYLINDER_RADIUS = 4.15
 CYLINDER_RELIEF = 2.40
 CYLINDER_HEIGHT_RESPONSE = 0.35
@@ -128,17 +134,34 @@ PALETTE_GLSL = make_palette_glsl()
 # samples also drive the height of the mesh, so they occupy the same space.
 PROJECTION = """
 uniform float aspect;
-#define CYLINDER_MODE_DECLARED
-uniform float cylinder_mode;
+#define GEOMETRY_MODE_DECLARED
+uniform float geometry_mode;
 vec4 project(vec3 p) {
-    bool tunnel = cylinder_mode > 0.5;
-    vec3 eye = tunnel ? vec3(0.0, 0.0, 12.5) : vec3(0.0, 4.7, 16.4);
-    vec3 forward = normalize((tunnel ? vec3(0.0) : vec3(0.0, 0.9, 0.0)) - eye);
+    vec3 eye = vec3(0.0, 4.7, 16.4);
+    vec3 look = vec3(0.0, 0.9, 0.0);
+    float focal = 2.32;
+    if (geometry_mode > 0.5 && geometry_mode < 2.5) {
+        eye = vec3(0.0, 0.0, 12.5);
+        look = vec3(0.0);
+        focal = geometry_mode > 1.5 ? 2.00 : 1.75;
+    } else if (geometry_mode > 2.5 && geometry_mode < 3.5) {
+        eye = vec3(0.0, 6.2, 21.5);
+        look = vec3(0.0, 0.55, -1.5);
+        focal = 2.35;
+    } else if (geometry_mode > 3.5 && geometry_mode < 4.5) {
+        eye = vec3(0.0, 5.2, 19.0);
+        look = vec3(0.0, 0.6, -1.0);
+        focal = 2.40;
+    } else if (geometry_mode > 4.5) {
+        eye = vec3(0.0, 13.0, 24.0);
+        look = vec3(0.0, 0.0, -1.0);
+        focal = 3.0;
+    }
+    vec3 forward = normalize(look - eye);
     vec3 right = normalize(cross(forward, vec3(0, 1, 0)));
     vec3 up = cross(right, forward);
     vec3 rel = p - eye;
     float depth = dot(rel, forward);
-    float focal = tunnel ? 1.75 : 2.32;
     return vec4(
         dot(rel, right) * focal / aspect,
         dot(rel, up) * focal,
@@ -148,9 +171,28 @@ vec4 project(vec3 p) {
 }
 """
 
+GEOMETRY_GLSL = """
+bool closed_geometry() {
+    return (geometry_mode > 0.5 && geometry_mode < 2.5) || geometry_mode > 4.5;
+}
+float geometry_strength(vec2 eb) {
+    return clamp(0.90*eb.x + 0.75*eb.y, 0.0, 1.0);
+}
+float fracture_panel(float x) {
+    return clamp(floor((x+1.5)/3.0), -3.0, 3.0);
+}
+float fracture_mask(float x, vec2 eb) {
+    float strength = geometry_strength(eb);
+    float panel = fracture_panel(x);
+    float local = x - 3.0*panel;
+    if (abs(panel) >= 2.9 && local*panel > 0.0) return 1.0;
+    return 1.0-smoothstep(0.01,0.15,strength)*smoothstep(1.50-0.24*strength, 1.50-0.12*strength, abs(local));
+}
+"""
+
 FIELD = """
-#ifndef CYLINDER_MODE_DECLARED
-uniform float cylinder_mode;
+#ifndef GEOMETRY_MODE_DECLARED
+uniform float geometry_mode;
 #endif
 uniform sampler2D wave_tex;
 uniform sampler2D history_tex;
@@ -173,20 +215,70 @@ uniform float cylinder_relief;
 uniform float cylinder_height_response;
 uniform float cylinder_lane_scale;
 
-// The 24-unit source interval wraps exactly once. Positive waveform
-// height protrudes into the tunnel; a bounded radius prevents inversion.
-vec2 cylinder_cross_section(float x, float y, float angle) {
-    float theta = x * (6.283185307179586 / 24.0) - 1.5707963267948966 + angle;
-    float radius = cylinder_radius - cylinder_relief*tanh(y*cylinder_height_response);
-    return radius * vec2(cos(theta), sin(theta));
-}
-
-// Rotate a complete cross-section rigidly about the longitudinal axis.
-// Keep its z and local grid coordinates so the scrolling history is stable.
-vec3 rotated_row(float x, float y, float z, float angle) {
-    if (cylinder_mode > 0.5) return vec3(cylinder_cross_section(x, y, angle),z);
+""" + GEOMETRY_GLSL + """
+// Every effect shares this exact coordinate transform. Only the new modes
+// deform the source domain; the original two paths are unchanged.
+vec2 rotate_xy(vec2 p, float angle) {
     float c = cos(angle), s = sin(angle);
-    return vec3(x*c-y*s, x*s+y*c, z);
+    return vec2(p.x*c-p.y*s, p.x*s+p.y*c);
+}
+vec3 rotated_row(float x, float y, float z, float angle, vec2 eb) {
+    float dz = z-wave_z;
+    float strength = geometry_strength(eb);
+    if (geometry_mode > 0.5 && geometry_mode < 1.5) {
+        float theta = x * (6.283185307179586 / 24.0) - 1.5707963267948966 + angle;
+        float radius = cylinder_radius - cylinder_relief*tanh(y*cylinder_height_response);
+        return vec3(radius*vec2(cos(theta),sin(theta)),z);
+    }
+    if (geometry_mode > 1.5 && geometry_mode < 2.5) {
+        // Vortex: a funnel with a spiral pitch, plus stamp-local breathing.
+        float theta = x*(6.283185307179586/24.0)-1.5707963267948966+angle
+                      +0.29*dz*(1.0-0.8*exp(-abs(dz)*0.66))
+                      +0.50*strength*tanh(dz*0.14)*(1.0-exp(-abs(dz)*0.8));
+        float base = dz >= 0.0 ? 4.15+0.38*dz : 2.0+2.15*exp(dz*0.12);
+        float radius = base*(1.0-0.20*strength)*(1.0-0.36*tanh(y*0.35));
+        return vec3(radius*vec2(cos(theta),sin(theta)),z);
+    }
+    if (geometry_mode > 2.5 && geometry_mode < 3.5) {
+        // Helix: an open ribbon with a genuinely helical leading edge,
+        // wound around the horizontal axis. Music adds radial displacement.
+        float theta = 0.56*x+0.20*dz;
+        float radius = 1.65+0.74*strength+0.66*tanh(y*0.65);
+        float taper = 0.84+0.16*exp(min(dz,0.0)*0.08);
+        vec2 section = vec2(x*taper, radius*sin(theta)+0.58*y);
+        return vec3(rotate_xy(section,angle), z+radius*cos(theta));
+    }
+    if (geometry_mode > 3.5 && geometry_mode < 4.5) {
+        // Fracture: separate spectrum groups peel apart on energetic stamps;
+        // a discontinuity is hidden by the matching analytic panel mask.
+        float panel = fracture_panel(x);
+        float local = x-3.0*panel;
+        float opening = 0.53*strength;
+        float tilt = 0.38*strength*sin(panel*1.77);
+        vec2 section = rotate_xy(vec2(local,y),tilt)
+                     + vec2(panel*(3.0+opening),1.38*strength*sin(panel*2.07));
+        return vec3(rotate_xy(section,angle), z+0.58*strength*sin(panel*1.77));
+    }
+    if (geometry_mode > 4.5) {
+        // Event Horizon: an annular plane dives into a dark central well.
+        // The incoming radial spacing grows toward the seam, accelerating
+        // sparks visually without altering their arrival/collision clocks.
+        float theta = x*(6.283185307179586/24.0)-1.5707963267948966+angle+0.10*min(dz,0.0);
+        float radius;
+        float depth;
+        if (dz >= 0.0) {
+            radius = 5.65+0.55*dz+2.9*(1.0-exp(-dz/2.6));
+            depth = wave_z+0.035*dz;
+        } else {
+            radius = 1.15+4.50*exp(dz*0.16);
+            depth = wave_z+7.2*(exp(dz*0.23)-1.0)+0.10*dz;
+        }
+        radius *= 1.0-0.11*strength;
+        radius *= 1.0-0.12*tanh(y*0.45);
+        depth += 1.05*tanh(y*0.50);
+        return vec3(radius*vec2(cos(theta),sin(theta)),depth);
+    }
+    return vec3(rotate_xy(vec2(x,y),angle),z);
 }
 float incoming_roll(float z) {
     float blend = smoothstep(wave_z, near_z, z);
@@ -281,6 +373,7 @@ in vec2 in_xz;
 out vec3 world;
 out vec3 stamp;
 out float local_x;
+out float field_z;
 """ + PROJECTION + FIELD + """
 void main() {
     // Each historical mesh row represents a real recorded stamp, not a
@@ -300,7 +393,8 @@ void main() {
         stamp = field_stamp(local_x, z);
         angle = incoming_roll(z);
     }
-    world = rotated_row(local_x, stamp.r * height_scale, z, angle);
+    field_z = z;
+    world = rotated_row(local_x, stamp.r * height_scale, z, angle, stamp.gb);
     gl_Position = project(world);
 }
 """
@@ -308,7 +402,7 @@ void main() {
 GRID_FS = """
 #version 330
 uniform float scroll_offset;
-uniform float cylinder_mode;
+uniform float geometry_mode;
 uniform float cylinder_lane_scale;
 uniform sampler2D ripple_tex;
 uniform sampler2D afterglow_tex;
@@ -326,8 +420,9 @@ uniform vec3 seam_tones[4];
 in vec3 world;
 in vec3 stamp;
 in float local_x;
+in float field_z;
 out vec4 frag;
-""" + PALETTE_GLSL + """
+""" + GEOMETRY_GLSL + PALETTE_GLSL + """
 // Exact integral of a unit-period stripe centered at each integer.
 // Its box-filtered coverage behaves continuously as projected spacing
 // shrinks, instead of alternating between bright/dark subpixel lines.
@@ -338,17 +433,22 @@ vec2 stripe_integral(vec2 q, vec2 half_width) {
 }
 
 void main() {
-    bool tunnel = cylinder_mode > 0.5;
-    float edge = tunnel ? 1.0 : 1.0 - smoothstep(9.0, 12.0, abs(local_x));
+    bool circular = closed_geometry();
+    bool tunnel = geometry_mode > 0.5 && geometry_mode < 2.5;
+    bool helix = geometry_mode > 2.5 && geometry_mode < 3.5;
+    bool fracture = geometry_mode > 3.5 && geometry_mode < 4.5;
+    bool horizon = geometry_mode > 4.5;
+    if (fracture && fracture_mask(local_x,stamp.gb)<0.5) discard;
+    float edge = circular ? 1.0 : 1.0 - smoothstep(9.0, 12.0, abs(local_x));
     // The 21 independent spectrum lanes occupy equal angles in the tunnel.
-    float wire_x = tunnel ? local_x/cylinder_lane_scale : local_x;
-    float far_fade = smoothstep(-42.0, -16.0, world.z);
-    float near_fade = tunnel ? 1.0 : 1.0 - smoothstep(8.5, 10.0, world.z);
+    float wire_x = circular ? local_x/cylinder_lane_scale : local_x;
+    float far_fade = smoothstep(-42.0, -16.0, field_z);
+    float near_fade = (tunnel || horizon) ? 1.0 : 1.0 - smoothstep(8.5, 10.0, field_z);
     float visibility = edge * far_fade * near_fade;
 
     // A world-space grid, not independent line segments. Analytic coverage
     // keeps the narrow lines readable even as they converge into the distance.
-    vec2 coord = vec2(wire_x, world.z + scroll_offset);
+    vec2 coord = vec2(wire_x, field_z + scroll_offset);
     vec2 pixel = max(fwidth(coord), vec2(0.0001));
     // Thin near lines stay readable. When cells fit in only a few pixels,
     // gently remove contrast, rather than sampling an unresolved pattern.
@@ -363,13 +463,14 @@ void main() {
     // Shading makes signed valleys and hills legible instead of a tangle
     // of wires. With depth testing, far hills can't show through near hills.
     vec3 normal = normalize(cross(dFdx(world), dFdy(world)) + vec3(0.0, 1e-8, 0.0));
-    vec3 surface_up = tunnel ? vec3(-normalize(world.xy),0.0) : vec3(0.0,1.0,0.0);
+    vec3 surface_up = tunnel ? vec3(-normalize(world.xy),0.0) :
+                      (horizon ? vec3(0.0,0.0,1.0) : vec3(0.0,1.0,0.0));
     if (dot(normal,surface_up) < 0.0) normal = -normal;
     float lighting = 0.35 + 0.65 * max(dot(normal, normalize(vec3(-0.45, 0.82, 0.35))), 0.0);
     if (tunnel) lighting = 0.45 + 0.55 * max(dot(normal,surface_up),0.0);
     // Gradually soften high-contrast normal facets in the distant wake,
     // without altering the shape of any stamp.
-    float distant_detail = smoothstep(-40.0, -20.0, world.z);
+    float distant_detail = smoothstep(-40.0, -20.0, field_z);
     lighting = mix(0.73, lighting, distant_detail);
     float imprint = clamp(0.72 * abs(stamp.r) + 0.34 * stamp.g + 0.40 * stamp.b, 0.0, 1.0);
     float relief = clamp(abs(stamp.r)*1.5 + (1.0 - dot(normal,surface_up))*0.55*distant_detail, 0.0, 1.0);
@@ -386,29 +487,33 @@ void main() {
     vec3 background = vec3(0.002, 0.005, 0.009)
                     + vec3(0.008, 0.015, 0.022) * exp(-5.0 * dot(p,p));
     vec3 terrain = mix(fill_color, grid_color, line * 0.90);
+    if (geometry_mode > 1.5 && geometry_mode < 2.5)
+        terrain += grid_color * line * 0.28;
+    if (helix) terrain += grid_color * line * 0.36;
+    if (horizon) terrain *= mix(0.28,1.0,smoothstep(-20.0,-3.0,field_z));
 
     // The glowing trace is the contact seam ON this displaced surface.
     // Light from that seam spills into the adjoining cells and along the
     // longitudinal grid wires, making their physical connection readable.
-    float dz = abs(world.z - wave_z);
+    float dz = abs(field_z - wave_z);
     float drive = clamp(0.25 + 1.10*energy + 0.36*beat, 0.0, 1.0);
     float spill = exp(-1.30 * dz) * drive;
     float wire_spill = exp(-0.84 * dz) * drive;
     terrain += seam_tones[0] * spill;
     terrain += seam_tones[1] * wire_spill * coverage.x;
     terrain += seam_tones[2] * spill * coverage.y;
-    float d_px = dz / max(fwidth(world.z), 0.0001);
+    float d_px = dz / max(fwidth(field_z), 0.0001);
     float seam_core = exp(-0.5 * d_px*d_px / 0.78);
     terrain += seam_tones[3] * seam_core * (0.67+0.33*drive);
 
     // Each real longitudinal grid wire corresponds to one spectrum band.
     // Sample only that lane's pulse texture row; neighboring wires remain
     // dark unless their own frequencies independently cross threshold.
-    if (ripple_enabled > 0.5 && world.z >= wave_z) {
+    if (ripple_enabled > 0.5 && field_z >= wave_z && field_z <= wave_z+ripple_distance+0.0001) {
         float lane = floor(wire_x + 0.5) - float(spectrum_first_lane);
         vec2 dimensions = vec2(textureSize(ripple_tex,0));
         if (lane >= 0.0 && lane < dimensions.y) {
-            float distance = wave_z + ripple_distance - world.z;
+            float distance = wave_z + ripple_distance - field_z;
             float u = (clamp(distance/ripple_distance, 0.0, 1.0)*(dimensions.x-1.0)+0.5)/dimensions.x;
             vec2 pulse = texture(ripple_tex, vec2(u,(lane+0.5)/dimensions.y)).rg;
             float wire_px = abs(wire_x - floor(wire_x+0.5)) / pixel.x;
@@ -426,10 +531,10 @@ void main() {
     // The impact leaves a soft residual charge on the passing wire.
     // It is carried with the historical surface and fades in place,
     // rather than changing the recorded terrain or painting adjacent wires.
-    if (afterglow_enabled > 0.5 && world.z < wave_z) {
+    if (afterglow_enabled > 0.5 && field_z < wave_z) {
         float lane = floor(wire_x + 0.5) - float(spectrum_first_lane);
         vec2 dimensions = vec2(textureSize(afterglow_tex,0));
-        float distance = wave_z - world.z;
+        float distance = wave_z - field_z;
         if (lane >= 0.0 && lane < dimensions.y && distance < afterglow_distance) {
             float u = ((distance/afterglow_distance)*(dimensions.x-1.0)+0.5)/dimensions.x;
             float charge = texture(afterglow_tex,vec2(u,(lane+0.5)/dimensions.y)).r;
@@ -456,7 +561,8 @@ out float wave_u;
 out float amplitude;
 """ + PROJECTION + FIELD + """
 vec4 wave_point(float x) {
-    return project(rotated_row(x, height_scale * live_stamp(x).r, wave_z, live_roll));
+    vec3 sample_value = live_stamp(x);
+    return project(rotated_row(x, height_scale * sample_value.r, wave_z, live_roll, sample_value.gb));
 }
 void main() {
     float x = in_x_side.x;
@@ -477,7 +583,9 @@ void main() {
     // seam without lifting the waveform in world space.
     p.z -= 0.00016 * p.w;
     gl_Position = p;
-    edge = cylinder_mode > 0.5 ? 1.0 : 1.0 - smoothstep(9.6, 12.0, abs(x));
+    edge = closed_geometry() ? 1.0 : 1.0 - smoothstep(9.6, 12.0, abs(x));
+    if (geometry_mode > 3.5 && geometry_mode < 4.5)
+        edge *= fracture_mask(x,live_stamp(x).gb);
 }
 """
 
@@ -544,15 +652,15 @@ flat out vec3 hue;
 """ + PROJECTION + FIELD + PALETTE_GLSL + """
 void main() {
     float lane_x = in_impact.x;
-    float x = cylinder_mode > 0.5 ? lane_x*cylinder_lane_scale : lane_x;
+    float x = closed_geometry() ? lane_x*cylinder_lane_scale : lane_x;
     // Read the same live stamp as the waveform ribbon. The burst remains
     // exactly on the crossing point even as the waveform and gain change.
-    vec4 p = project(rotated_row(x, surface_height(x, wave_z), wave_z, live_roll));
+    vec4 p = project(rotated_row(x, surface_height(x, wave_z), wave_z, live_roll, live_stamp(x).gb));
     p.z -= 0.00024 * p.w;
     gl_Position = p;
     gl_PointSize = max(12.0, 108.0 * raster.y / 1080.0);
     age = in_impact.y;
-    power = in_impact.z * (cylinder_mode > 0.5 ? 1.0 : 1.0-smoothstep(9.6,12.0,abs(x)));
+    power = in_impact.z * (closed_geometry() ? 1.0 : 1.0-smoothstep(9.6,12.0,abs(x)));
     seed = in_impact.w;
     hue = spectrum_color(lane_x-float(spectrum_first_lane));
 }
@@ -1157,6 +1265,49 @@ def cylinder_cross_section(x: float, y: float, angle: float) -> tuple[float, flo
     return radius*math.cos(theta), radius*math.sin(theta)
 
 
+def geometry_point(x: float, y: float, z: float, angle: float, energy: float,
+                   beat: float, mode: int) -> tuple[float, float, float]:
+    """CPU equivalent of rotated_row; mote births use the actual seam."""
+    dz = z-WAVE_Z
+    strength = min(1.,max(0.,.90*energy+.75*beat))
+    if mode == 1:
+        return (*cylinder_cross_section(x,y,angle),z)
+    if mode == 2:
+        theta = (x*math.tau/24-math.pi/2+angle+.29*dz*(1-.8*math.exp(-abs(dz)*.66))
+                 +.50*strength*math.tanh(dz*.14)*(1-math.exp(-abs(dz)*.8)))
+        base = 4.15+.38*dz if dz>=0 else 2.0+2.15*math.exp(dz*.12)
+        radius = base*(1-.20*strength)*(1-.36*math.tanh(y*.35))
+        return (radius*math.cos(theta),radius*math.sin(theta),z)
+    if mode == 3:
+        theta = .56*x+.20*dz
+        radius = 1.65+.74*strength+.66*math.tanh(y*.65)
+        taper = .84+.16*math.exp(min(dz,0)*.08)
+        return (*rotate_cross_section(x*taper,radius*math.sin(theta)+.58*y,angle),
+                z+radius*math.cos(theta))
+    if mode == 4:
+        panel = min(3,max(-3,math.floor((x+1.5)/3)))
+        u,v = rotate_cross_section(x-3*panel,y,.38*strength*math.sin(panel*1.77))
+        u += panel*(3+.53*strength)
+        v += 1.38*strength*math.sin(panel*2.07)
+        return (*rotate_cross_section(u,v,angle),z+.58*strength*math.sin(panel*1.77))
+    if mode == 5:
+        theta = x*math.tau/24-math.pi/2+angle+.10*min(dz,0)
+        if dz>=0:
+            radius=5.65+.55*dz+2.9*(1-math.exp(-dz/2.6))
+            depth=WAVE_Z+.035*dz
+        else:
+            radius=1.15+4.50*math.exp(dz*.16)
+            depth=WAVE_Z+7.2*(math.exp(dz*.23)-1)+.10*dz
+        radius *= (1-.11*strength)*(1-.12*math.tanh(y*.45))
+        depth += 1.05*math.tanh(y*.5)
+        return (radius*math.cos(theta),radius*math.sin(theta),depth)
+    return (*rotate_cross_section(x,y,angle),z)
+
+
+def closed_geometry(mode: int) -> bool:
+    return mode in (1,2,5)
+
+
 class WaveHistory:
     """Fixed-rate circular history of the height, color and orientation of each row."""
 
@@ -1367,7 +1518,7 @@ class ParticleField:
 
     def update(self, dt: float, now: float, wave_z: float, features: Features,
                gain: float = 1.0, arrivals: tuple | list = (), roll: float = 0.0,
-               cylinder_mode: bool = False):
+               geometry_mode: int = 0):
         self.life = np.maximum(0, self.life-dt)
         # Collisions, not peaks or bass, create the floating motes. Sample
         # the actual tapered waveform at the same x as the impact shader.
@@ -1378,25 +1529,25 @@ class ParticleField:
                 if not len(free):
                     break
                 i = int(free[0])
-                surface_x = x * CYLINDER_LANE_SCALE if cylinder_mode else x
+                surface_x = x * CYLINDER_LANE_SCALE if closed_geometry(geometry_mode) else x
                 sample = np.clip((surface_x+12.0)/24.0*(WAVE_POINTS-1),0,WAVE_POINTS-1)
                 lo = int(sample)
                 hi = min(lo+1,WAVE_POINTS-1)
                 y = float(profile[lo]*(1-(sample-lo)) + profile[hi]*(sample-lo))*HEIGHT_SCALE
-                birth = cylinder_cross_section(surface_x,y,roll) if cylinder_mode else rotate_cross_section(x,y,roll)
-                self.birth[i] = (*birth, wave_z)
+                birth = geometry_point(surface_x,y,wave_z,roll,features.energy,features.beat,geometry_mode)
+                self.birth[i] = birth
                 # Keep the calm behavior; the bright jagged impact is
                 # separate. One soft mote per accepted spark collision.
                 self.velocity[i] = (self.rng.uniform(-0.24,0.24),
                                     self.rng.uniform(0.42,0.83),
                                     self.rng.uniform(-0.85,-0.40))
-                if cylinder_mode:
-                    # Drift into the tunnel, away from its lit wall, in
-                    # world coordinates; later turns cannot rotate old motes.
-                    outward = np.asarray(birth)/math.hypot(*birth)
+                if geometry_mode in (1,2):
+                    outward = np.asarray(birth[:2])/math.hypot(*birth[:2])
                     tangent = np.array((-outward[1],outward[0]))
-                    v = -outward * (self.velocity[i,1]*0.70) + tangent*self.velocity[i,0]
-                    self.velocity[i,:2] = v
+                    self.velocity[i,:2] = -outward*(self.velocity[i,1]*0.70)+tangent*self.velocity[i,0]
+                elif geometry_mode==5:
+                    # Rise off the face of the disk rather than into its well.
+                    self.velocity[i,2] = abs(self.velocity[i,2])
                 self.life[i] = self.max_life[i] = self.rng.uniform(5.5,7.5)
                 self.phase[i] = self.rng.uniform(0,2*math.pi)
                 self.hue_phase[i] = self.rng.uniform(0,2*math.pi)
@@ -1454,7 +1605,7 @@ class Renderer:
         self.history = WaveHistory()
         self.orientation = MusicOrientation()
         self.twist_enabled = twist_enabled
-        self._cylinder_mode = False
+        self._geometry = "flat"
         self.ripples = SpectrumPulses()
         self.ripple_tex = ctx.texture((RIPPLE_SAMPLES,SPECTRUM_LANES),2,dtype="f4")
         self.ripple_tex.filter = gl.LINEAR, gl.LINEAR
@@ -1514,15 +1665,21 @@ class Renderer:
         self.set_palette(default_palette())
 
     @property
-    def cylinder_mode(self):
-        return self._cylinder_mode
+    def geometry_mode(self):
+        # Shader and CPU share the ordered numeric geometry modes.
+        return GEOMETRIES.index(self._geometry)
 
-    @cylinder_mode.setter
-    def cylinder_mode(self, enabled):
-        enabled = bool(enabled)
-        if enabled == self._cylinder_mode:
+    @property
+    def geometry(self):
+        return self._geometry
+
+    @geometry.setter
+    def geometry(self, mode):
+        if mode not in GEOMETRIES:
+            raise ValueError(f"Invalid geometry: {mode}")
+        if mode == self._geometry:
             return
-        self._cylinder_mode = enabled
+        self._geometry = mode
         # Already airborne particles live in world space, not the grid.
         # Drop only those motes from the previous geometry; the history,
         # orientation clock, active pulses and afterglow stay untouched.
@@ -1570,8 +1727,7 @@ class Renderer:
         return dict(grid=self.grid_enabled, electric=self.electric_enabled,
                     pulses=sparks, impacts=sparks and self.impacts_enabled,
                     afterglow=sparks and self.afterglow_enabled,
-                    motes=sparks and self.particles_enabled, twist=self.twist_enabled,
-                    cylinder=self.cylinder_mode)
+                    motes=sparks and self.particles_enabled, twist=self.twist_enabled)
 
     def advance_history(self, t: float, f: Features) -> None:
         roll = self.orientation.advance(t, f, self.twist_enabled)
@@ -1589,7 +1745,7 @@ class Renderer:
         glow_arrivals = self.ripples.arrived_events if collisions else ()
         self.afterglow_tex.write(self.afterglow.advance(t,glow_arrivals).tobytes())
         self.particle_data = self.particles.update(particle_dt, t, WAVE_Z, f, self.gain, arrivals, roll,
-                                                   self.cylinder_mode)
+                                                   self.geometry_mode)
         self.particle_time = t
         raw = f.wave if f.raw_wave is None else f.raw_wave
         live = np.column_stack((self.history.current, stamped_wave(raw, self.gain))).astype("f4")
@@ -1623,7 +1779,7 @@ class Renderer:
         self.afterglow_tex.use(3)
         effects = self.effective_effects()
         uniforms = dict(aspect=output[0] / output[1], wave_z=wave_z,
-                        cylinder_mode=float(self.cylinder_mode), cylinder_radius=CYLINDER_RADIUS,
+                        geometry_mode=float(self.geometry_mode), cylinder_radius=CYLINDER_RADIUS,
                         cylinder_relief=CYLINDER_RELIEF, cylinder_height_response=CYLINDER_HEIGHT_RESPONSE,
                         cylinder_lane_scale=CYLINDER_LANE_SCALE,
                         height_scale=HEIGHT_SCALE, approach_width=APPROACH_WIDTH,
@@ -1707,16 +1863,29 @@ def parse_args():
     p.add_argument("--demo", action="store_true", help="synthetic visual test; no audio capture")
     p.add_argument("--fps", type=int, choices=range(15, 121), default=30, metavar="15..120")
     p.add_argument("--render-height", type=int, choices=(540, 720, 900, 1080), default=1080)
-    p.add_argument("--cylinder", action="store_true", help="start with the grid wrapped into a cylindrical tunnel")
+    geometry = p.add_mutually_exclusive_group()
+    geometry.add_argument("--flat", dest="geometry", action="store_const", const="flat",
+                          help="start with the flat grid")
+    geometry.add_argument("--thistledown", dest="geometry", action="store_const", const="thistledown",
+                          help="start inside the circular tunnel")
+    for name in GEOMETRIES[2:]:
+        geometry.add_argument("--"+name, dest="geometry", action="store_const", const=name,
+                              help="start with "+name.replace("-"," ")+" geometry")
+    # Legacy 0.35 flag still opens the original tunnel; the 0.36 experimental
+    # outside surface has been removed.
+    geometry.add_argument("--cylinder", dest="geometry", action="store_const", const="thistledown",
+                          help=argparse.SUPPRESS)
     p.add_argument("--preview", type=Path, help="render a synthetic PCM-driven PNG using headless EGL and quit")
     p.add_argument("--version", action="version", version=VERSION)
     return p.parse_args()
 
 
-def preview(path: Path, max_height: int, cylinder_mode: bool = False):
+def preview(path: Path, max_height: int, geometry: str = "flat"):
     ctx = gl.create_standalone_context(require=330, backend="egl")
     renderer = Renderer(ctx, max_height)
-    renderer.cylinder_mode = cylinder_mode
+    # Only the preview is seeded. Live spin directions remain random.
+    renderer.orientation = MusicOrientation(np.random.default_rng(37))
+    renderer.geometry = geometry
     output = (1920, 1080)
     tex = ctx.texture(output, 4)
     fbo = ctx.framebuffer([tex])
@@ -1735,6 +1904,17 @@ def preview(path: Path, max_height: int, cylinder_mode: bool = False):
     pygame.image.save(image, str(path))
     print(f"Saved {path}")
     ctx.release()
+
+
+def set_window_icon():
+    """Apply the application icon before SDL creates the OpenGL window."""
+    path = icon_path(128)
+    if path is not None:
+        try:
+            pygame.display.set_icon(pygame.image.load(str(path)))
+        except (pygame.error, OSError) as exc:
+            # Branding must not prevent an otherwise valid display startup.
+            print(f"Window icon unavailable: {exc}", flush=True)
 
 
 def set_fullscreen(window, full):
@@ -1795,6 +1975,7 @@ def run(args):
     pygame.display.gl_set_attribute(pygame.GL_MULTISAMPLEBUFFERS, 0)
     pygame.display.gl_set_attribute(pygame.GL_MULTISAMPLESAMPLES, 0)
     pygame.display.set_caption(f"Wavefield {VERSION}")
+    set_window_icon()
     full = args.fullscreen
     native = desktop_sizes[display]
     window_size = (min(1280, native[0]), min(720, native[1]))
@@ -1810,14 +1991,14 @@ def run(args):
     renderer = None
     try:
         renderer = Renderer(ctx, args.render_height)
-        renderer.cylinder_mode = args.cylinder
+        renderer.geometry = getattr(args,"geometry",None) or "flat"
         if args.demo:
             print("Demo mode: synthetic waveform, no audio input.")
         else:
             src = source_name(args.source)
             capture = AudioCapture(src)
             print(f"Capturing system audio: {src}")
-        print("F11 fullscreen | G grid | E electric | P motes | R spectrum pulses | C cylinder | T twist | S test spin | Up/Down sensitivity | F1 stats | Q/Esc quit")
+        print("F11 fullscreen | G grid | E electric | P motes | R spectrum pulses | C geometry | T twist | S test spin | Up/Down sensitivity | F1 stats | Q/Esc quit")
         analyzer = AudioAnalyzer()
         print("Wave/terrain smoothing: Light | Electric sizzle: Off (unfiltered audio)")
         clock = pygame.time.Clock()
@@ -1845,7 +2026,7 @@ def run(args):
                     elif e.key == pygame.K_r:
                         renderer.ripple_enabled = not renderer.ripple_enabled
                     elif e.key == pygame.K_c:
-                        renderer.cylinder_mode = not renderer.cylinder_mode
+                        renderer.geometry = GEOMETRIES[(GEOMETRIES.index(renderer.geometry)+1)%len(GEOMETRIES)]
                     elif e.key == pygame.K_t:
                         renderer.twist_enabled = not renderer.twist_enabled
                         print(f"Music twist: {'On' if renderer.twist_enabled else 'Off'}")
@@ -1890,7 +2071,7 @@ def main():
         return
     try:
         if args.preview:
-            preview(args.preview, args.render_height, args.cylinder)
+            preview(args.preview, args.render_height, args.geometry or "flat")
         elif args.app:
             import sys
             from app_runtime import run_desktop

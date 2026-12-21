@@ -878,7 +878,7 @@ class OrientationTests(unittest.TestCase):
             ctx.release()
 
 
-class CylinderTests(unittest.TestCase):
+class GeometryTests(unittest.TestCase):
     def test_closed_ring_uniform_lanes_and_bounded_relief(self):
         for roll in (0., .9, math.tau+1.2):
             np.testing.assert_allclose(wf.cylinder_cross_section(-12,0,roll),
@@ -892,19 +892,83 @@ class CylinderTests(unittest.TestCase):
         self.assertGreater(math.hypot(*wf.cylinder_cross_section(3,-2,0)),wf.CYLINDER_RADIUS)
         self.assertGreater(math.hypot(*wf.cylinder_cross_section(3,100,0)),1.)
 
-    def test_cylinder_motes_are_born_on_wire_and_drift_inward(self):
-        particles=ParticleField()
-        profile=np.linspace(-.7,.9,WAVE_POINTS,dtype="f4")
-        f=Features(profile,.7,.8,0,False,.1)
-        lane_x, roll=8.,.7
-        particles.update(0,0,WAVE_Z,f,1.3,[(lane_x,1.)],roll,True)
-        x=lane_x*wf.CYLINDER_LANE_SCALE
-        y=np.interp(x,np.linspace(-12,12,WAVE_POINTS),stamped_wave(profile,1.3))*HEIGHT_SCALE
-        expected=wf.cylinder_cross_section(x,y,roll)
-        np.testing.assert_allclose(particles.birth[0],(*expected,WAVE_Z),atol=1e-6)
-        self.assertLess(np.dot(particles.birth[0,:2],particles.velocity[0,:2]),0)
-        particles.update(.5,.5,WAVE_Z,f,1.3,[],roll+1.5,True)
-        np.testing.assert_allclose(particles.birth[0],(*expected,WAVE_Z),atol=1e-6)
+    def test_dynamic_geometry_shapes_and_quiet_fracture(self):
+        def point(mode,x,z,energy=0.,beat=0.):
+            return np.array(wf.geometry_point(x,0,z,0,energy,beat,mode))
+        # Vortex contracts with energy, narrows into the distance, and
+        # winds its longitudinal wires around the axis.
+        self.assertGreater(np.linalg.norm(point(2,0,WAVE_Z)[:2]),
+                           np.linalg.norm(point(2,0,WAVE_Z,1,1)[:2]))
+        self.assertGreater(np.linalg.norm(point(2,0,NEAR_Z)[:2]),
+                           np.linalg.norm(point(2,0,WAVE_Z-20)[:2]))
+        self.assertNotAlmostEqual(point(2,0,WAVE_Z)[0],point(2,0,NEAR_Z)[0])
+        # Helix has an open screw-shaped trace, with depth and height variation.
+        self.assertGreater(np.linalg.norm(point(3,-12,WAVE_Z)-point(3,12,WAVE_Z)),20.)
+        self.assertNotAlmostEqual(point(3,0,WAVE_Z)[2],point(3,3,WAVE_Z)[2])
+        # Fracture reunites in silence and separates musical bands when loud.
+        for x in np.linspace(-12,12,49):
+            np.testing.assert_allclose(point(4,x,WAVE_Z),point(0,x,WAVE_Z),atol=1e-6)
+        self.assertGreater(np.linalg.norm(point(4,1.51,WAVE_Z,1,1)-point(4,1.49,WAVE_Z,1,1)),.3)
+        # The gravity well falls inward; its inlet accelerates pulse motion.
+        near,seam,deep=(point(5,0,z) for z in (NEAR_Z,WAVE_Z,WAVE_Z-20))
+        self.assertGreater(abs(near[1]),abs(seam[1]))
+        self.assertGreater(abs(seam[1]),abs(deep[1]))
+        self.assertGreater(seam[2],deep[2])
+        self.assertGreater(np.linalg.norm(point(5,0,WAVE_Z+.1)-seam),
+                           np.linalg.norm(near-point(5,0,NEAR_Z-.1)))
+
+    def test_cpu_and_gpu_geometry_transforms_agree(self):
+        try:
+            ctx=gl.create_standalone_context(require=330,backend="egl")
+        except Exception as exc:
+            self.skipTest(f"No headless EGL context: {exc}")
+        try:
+            target=ctx.simple_framebuffer((1,1))
+            target.use()
+            program=ctx.program(vertex_shader="#version 330\nin vec3 xyz; out vec3 position;\n"+wf.FIELD+"""
+void main() {position=rotated_row(xyz.x,xyz.y,xyz.z,live_roll,vec2(energy,beat));}
+""", varyings=["position"])
+            xyz=np.array([(x,y,z) for x in (-12.,-7.3,-1.51,0.,1.51,5.,12.)
+                          for y in (-2.,0.,2.) for z in (WAVE_Z-10,WAVE_Z,NEAR_Z)],dtype="f4")
+            buf=ctx.buffer(xyz.tobytes())
+            out=ctx.buffer(reserve=xyz.nbytes)
+            vao=ctx.vertex_array(program,[(buf,"3f","xyz")])
+            settings=dict(wave_z=WAVE_Z,cylinder_radius=wf.CYLINDER_RADIUS,
+                          cylinder_relief=wf.CYLINDER_RELIEF,
+                          cylinder_height_response=wf.CYLINDER_HEIGHT_RESPONSE)
+            for k,v in settings.items():
+                if k in program: program[k].value=v
+            for mode in range(len(wf.GEOMETRIES)):
+                program["geometry_mode"].value=float(mode)
+                for angle,energy,beat in ((0.,0.,0.),(.73,.4,.2),(-2.5,1.,1.)):
+                    for k,v in dict(live_roll=angle,energy=energy,beat=beat).items():
+                        program[k].value=v
+                    vao.transform(out,mode=gl.POINTS,vertices=len(xyz))
+                    actual=np.frombuffer(out.read(),dtype="f4").reshape(-1,3)
+                    expected=[wf.geometry_point(float(x),float(y),float(z),angle,energy,beat,mode)
+                              for x,y,z in xyz]
+                    np.testing.assert_allclose(actual,expected,atol=8e-6)
+            self.assertEqual(ctx.error,"GL_NO_ERROR")
+        finally:
+            ctx.release()
+
+    def test_all_motes_are_born_on_wire_and_drift_away(self):
+        for mode in range(len(wf.GEOMETRIES)):
+            particles=ParticleField()
+            profile=np.linspace(-.7,.9,WAVE_POINTS,dtype="f4")
+            f=Features(profile,.7,.8,0,False,.1)
+            lane_x, roll=8.,.7
+            particles.update(0,0,WAVE_Z,f,1.3,[(lane_x,1.)],roll,mode)
+            x=lane_x*wf.CYLINDER_LANE_SCALE if wf.closed_geometry(mode) else lane_x
+            y=np.interp(x,np.linspace(-12,12,WAVE_POINTS),stamped_wave(profile,1.3))*HEIGHT_SCALE
+            expected=wf.geometry_point(x,y,WAVE_Z,roll,f.energy,f.beat,mode)
+            np.testing.assert_allclose(particles.birth[0],expected,atol=2e-6)
+            if mode in (1,2):
+                self.assertLess(np.dot(particles.birth[0,:2],particles.velocity[0,:2]),0)
+            if mode==5:
+                self.assertGreater(particles.velocity[0,2],0)
+            particles.update(.5,.5,WAVE_Z,f,1.3,[],roll+1.5,mode)
+            np.testing.assert_allclose(particles.birth[0],expected,atol=2e-6)
 
     def test_toggle_reprojects_history_without_resetting_it(self):
         try:
@@ -922,23 +986,20 @@ class CylinderTests(unittest.TestCase):
             flat=target.read()
             rows,rolls=r.history.rows.copy(),r.history.rolls.copy()
             clock=(r.history.head,r.history.count,r.history.tick,r.history.current_roll)
-            r.cylinder_mode=True
-            r.render((960,540),t,0,f,target)
-            self.assertNotEqual(flat,target.read())
-            np.testing.assert_array_equal(r.history.rows,rows)
-            np.testing.assert_array_equal(r.history.rolls,rolls)
-            self.assertEqual(clock,(r.history.head,r.history.count,r.history.tick,r.history.current_roll))
-            r.cylinder_mode=False
-            r.render((960,540),t,0,f,target)
-            # World-space motes are deliberately discarded on geometry change.
-            # Compare with a flat frame with motes disabled in both modes.
             r.particles_enabled=False
             r.render((960,540),t,0,f,target)
             flat=target.read()
-            r.cylinder_mode=True
-            r.render((960,540),t,0,f,target)
-            self.assertNotEqual(flat,target.read())
-            r.cylinder_mode=False
+            seen={flat}
+            for geometry in wf.GEOMETRIES[1:]:
+                r.geometry=geometry
+                r.render((960,540),t,0,f,target)
+                pixels=target.read()
+                self.assertNotIn(pixels,seen)
+                seen.add(pixels)
+                np.testing.assert_array_equal(r.history.rows,rows)
+                np.testing.assert_array_equal(r.history.rolls,rolls)
+                self.assertEqual(clock,(r.history.head,r.history.count,r.history.tick,r.history.current_roll))
+            r.geometry="flat"
             r.render((960,540),t,0,f,target)
             self.assertEqual(flat,target.read())
             self.assertEqual(ctx.error,"GL_NO_ERROR")
@@ -1469,9 +1530,9 @@ class RenderTests(unittest.TestCase):
                             cylinder_height_response=wf.CYLINDER_HEIGHT_RESPONSE,
                             cylinder_lane_scale=wf.CYLINDER_LANE_SCALE)
             lane_xs=xs.copy()
-            for cylinder in (False,True):
-                uniforms["cylinder_mode"]=float(cylinder)
-                xs=lane_xs*wf.CYLINDER_LANE_SCALE if cylinder else lane_xs
+            for mode in range(len(wf.GEOMETRIES)):
+                uniforms["geometry_mode"]=float(mode)
+                xs=lane_xs*wf.CYLINDER_LANE_SCALE if wf.closed_geometry(mode) else lane_xs
                 for angle in (r.history.current_roll, np.pi/2, np.pi, 2*np.pi+.34):
                     uniforms["live_roll"] = angle
                     grid = positions(GRID_VS, "in_xz", np.column_stack((xs, np.full_like(xs, WAVE_Z))))
@@ -1482,10 +1543,11 @@ class RenderTests(unittest.TestCase):
                                        np.column_stack((lane_xs, np.zeros_like(xs), np.ones_like(xs), np.zeros_like(xs))))
                     np.testing.assert_allclose(grid[:, [0,1,3]], impact[:, [0,1,3]], atol=1e-5)
                     np.testing.assert_allclose(impact[:,2], grid[:,2] - 0.00024*grid[:,3], atol=3e-6)
-            # Exact closure at both ends; the waveform and wall have no gap.
-            xs=np.array([-12.,12.],dtype="f4")
-            grid=positions(GRID_VS,"in_xz",np.column_stack((xs,np.full_like(xs,WAVE_Z))))
-            np.testing.assert_allclose(grid[0],grid[1],atol=1e-5)
+                if wf.closed_geometry(mode):
+                    # Exact closure in all closed geometries.
+                    xs=np.array([-12.,12.],dtype="f4")
+                    grid=positions(GRID_VS,"in_xz",np.column_stack((xs,np.full_like(xs,WAVE_Z))))
+                    np.testing.assert_allclose(grid[0],grid[1],atol=1e-5)
             self.assertEqual(ctx.error, "GL_NO_ERROR")
             target.release()
         finally:

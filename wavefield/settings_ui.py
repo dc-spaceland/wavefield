@@ -10,7 +10,8 @@ import tkinter as tk
 from tkinter import ttk, colorchooser, messagebox, simpledialog, filedialog
 from pathlib import Path
 
-from app_config import (EFFECTS, FPS_OPTIONS, RENDER_HEIGHTS, SPIN_REST_DEFAULT,
+from app_identity import APP_WM_CLASS, icon_path
+from app_config import (EFFECTS, GEOMETRY_LABELS, FPS_OPTIONS, RENDER_HEIGHTS, SPIN_REST_DEFAULT,
                         SPIN_REST_RANGE, SPIN_SPEED_DEFAULT, SPIN_SPEED_RANGE, SPIN_DURATION_RANGE)
 from palettes import (PALETTE_PRESETS, BAND_KEYS, BAND_LABELS, default_palette,
                       CUSTOM_PALETTE_LABEL, custom_palette_name, find_palette_name,
@@ -64,6 +65,7 @@ class SettingsWindow:
         self.updating = False
         self.effect_request_id = 0
         self.effect_pending = {}
+        self.geometry_pending = None
         self.effect_buttons = {}
         self.effect_notes = {}
         self.rotation_vars = {}
@@ -203,9 +205,17 @@ class SettingsWindow:
 
         visuals=self.pages["effects"]
         geometry=self.section(visuals,"Grid geometry")
+        self.geometry_var=tk.StringVar(value="Flat")
+        self.geometry_combo=ttk.Combobox(geometry,textvariable=self.geometry_var,
+                                        values=tuple(GEOMETRY_LABELS.values()),state="disabled",width=1)
+        self.geometry_combo.pack(fill="x")
+        self.geometry_combo.bind("<<ComboboxSelected>>",self.on_geometry)
+        self.geometry_status=ttk.Label(geometry,text="Press C to cycle geometries.",
+                                      style="Muted.TLabel",wraplength=365)
+        self.geometry_status.pack(anchor="w",pady=(6,0))
         eframe=self.section(visuals,"Visible effects")
         for key,label in EFFECTS.items():
-            row=ttk.Frame(geometry if key=="cylinder" else eframe)
+            row=ttk.Frame(eframe)
             row.pack(fill="x",pady=3)
             title=ttk.Frame(row)
             title.pack(side="left",fill="x",expand=True,anchor="w")
@@ -220,8 +230,6 @@ class SettingsWindow:
                              command=lambda k=key:self.toggle_effect(k))
             button.pack(side="right")
             self.effect_buttons[key]=button
-        ttk.Label(geometry,text="Off: flat plane. On: full circular tunnel. Shortcut: C.",
-                  style="Muted.TLabel",wraplength=365).pack(anchor="w",pady=(6,0))
         self.effects_status=ttk.Label(visuals,text="Connecting to visualizer…",
                                       style="Muted.TLabel",wraplength=365,justify="left")
         self.effects_status.pack(anchor="w",pady=8)
@@ -618,6 +626,44 @@ class SettingsWindow:
         if not self.updating:
             self.send("set",settings={key:value})
 
+    def on_geometry(self,_=None):
+        if self.updating or not self.state.get("settings"):
+            return
+        selected=next((key for key,label in GEOMETRY_LABELS.items()
+                       if label==self.geometry_var.get()),None)
+        if selected is None:
+            return
+        self.effect_request_id+=1
+        self.geometry_pending=(self.effect_request_id,selected,time.monotonic())
+        self.send("set",settings={"geometry":selected},request_id=self.effect_request_id)
+        self.refresh_geometry_controls()
+
+    def refresh_geometry_controls(self):
+        cfg=self.state.get("settings")
+        if not cfg:
+            return
+        pending=self.geometry_pending
+        if pending and pending[0]<=self.state.get("settings_ack",0):
+            self.geometry_pending=None
+            pending=None
+        selected=pending[1] if pending else cfg.get("geometry","flat")
+        self.geometry_var.set(GEOMETRY_LABELS.get(selected,"Flat"))
+        self.geometry_combo.configure(state="readonly")
+        if pending:
+            status="Waiting for renderer…" if time.monotonic()-pending[2]<=3 else "No confirmation yet; check that Wavefield is running."
+        elif self.state.get("frame_pending"):
+            status="Settings received — waiting for the next visible frame."
+        else:
+            status={
+                "flat":"Flat plane", "thistledown":"Inside the tunnel",
+                "vortex":"Spiraling, breathing tunnel",
+                "helix":"Open, twisting ribbon",
+                "fracture":"Beat-driven splitting panels",
+                "event-horizon":"Radial gravity well",
+            }.get(selected,"Flat plane")
+            status+=" · Press C to cycle geometries."
+        self.geometry_status.configure(text=status)
+
     def toggle_effect(self,key):
         if self.updating or not self.state.get("settings"):
             return
@@ -849,6 +895,7 @@ class SettingsWindow:
             self.full_button.configure(state="disabled" if state.get("moving") else "normal")
             self.rebuild_sources()
             self.audio_status.configure(text=state.get("audio_status",""))
+            self.refresh_geometry_controls()
             self.refresh_effect_controls()
             self.refresh_rotation_controls()
             if self.gain_after is None:
@@ -893,6 +940,8 @@ class SettingsWindow:
             self.updating=True
             self.rebuild_sources()
             self.updating=False
+        if self.geometry_pending:
+            self.refresh_geometry_controls()
         if self.effect_pending:
             self.refresh_effect_controls()
         if self.palette_pending:
@@ -906,7 +955,14 @@ class SettingsWindow:
         self.root.after(60,self.poll)
 
 def main():
-    root=tk.Tk()
+    root=tk.Tk(className=APP_WM_CLASS)
+    try:
+        icons = [tk.PhotoImage(master=root, file=str(path))
+                 for size in (32,48,64,128) if (path := icon_path(size)) is not None]
+        if icons:
+            root.iconphoto(True, *icons)
+    except (tk.TclError,OSError) as exc:
+        print(f"Settings icon unavailable: {exc}",file=sys.stderr,flush=True)
     SettingsWindow(root)
     root.mainloop()
 

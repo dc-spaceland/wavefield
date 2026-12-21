@@ -1,4 +1,4 @@
-# Wavefield 0.35.0
+# Wavefield 0.37.0
 
 An original, restrained native Linux audio visualizer. A continuous,
 bipolar oscilloscope waveform has a bright cyan core, soft glow and fine
@@ -9,14 +9,36 @@ longer approach into the current wave, and the contact seam illuminates
 the grid lines that join it. The glow and electric corona use a small
 depth bias instead of a vertical offset, allowing nearby terrain to
 occlude the effect naturally (especially at extreme wave gain).
-New in 0.35: C or the **Cylindrical tunnel** option (Visual effects →
-Grid geometry) wraps the grid into a closed 360-degree cylinder, with the
-waveform following its circumference. Spectrum lanes are distributed evenly
-around the tunnel. Sparks, impact bursts and afterglow share the circular
-surface; motes drift inward from their collision sites. Recorded waveform and
-rotation history survives a geometry switch. Airborne motes from the previous
-geometry are cleared. Flat remains the default. Geometry persists in settings;
-`--cylinder` starts the tunnel directly, including in the headless preview.
+New in 0.37: six live geometry modes, replacing the unpublished exterior
+Cylinder experiment. The desktop launcher includes new application artwork
+and matching icons for the visualizer and settings windows.
+
+- **Flat**: the original landscape.
+- **Thistledown**: the original inside-facing circular tunnel.
+- **Vortex**: a spiraling funnel that narrows and breathes with musical energy.
+- **Helix**: an open ribbon whose leading waveform winds around its horizontal
+  axis in three dimensions.
+- **Fracture**: seven spectrum-group panels separate and tilt with energy
+  and beats, then join together as the sound subsides.
+- **Event Horizon**: a radial disk curves into a dark gravity well; incoming
+  wires spread farther apart at the seam, increasing visible spark speed.
+
+Choose a geometry under Visual effects → Grid geometry, or press C to cycle
+through them in that order. The waveform, pulses, impacts, afterglow and
+motes share each geometry's coordinate mapping. Geometry-specific
+deformation uses the recorded energy and beat belonging to each stamp.
+Changing geometry retains the recorded samples and roll; existing airborne
+motes are cleared because their world-space positions belong to the prior mode.
+Saved 0.35 tunnel preferences and 0.36 exterior preferences migrate to
+Thistledown. Use `--flat`, `--thistledown`, `--vortex`, `--helix`,
+`--fracture`, or `--event-horizon` to select a geometry at startup or in
+a headless preview. The legacy `--cylinder` alias selects Thistledown.
+
+Introduced in 0.35: the closed 360-degree grid, evenly spaced spectrum
+lanes and shared circular geometry for sparks, impacts and afterglow.
+Recorded waveform and rotation history survives a geometry switch;
+airborne motes from the previous geometry are cleared. Flat remains the
+default and the selected geometry persists in settings.
 
 New in 0.34: Tab (or F2) opens or raises Settings from the visualizer.
 In Color palette, Export palette saves the current seven colors, including
@@ -239,10 +261,13 @@ dependencies:
 
 ```bash
 cd ~/Downloads
-sudo apt install ./wavefield_0.35.0-1_amd64.deb
+sudo apt install ./wavefield_0.37.0-2_amd64.deb
 ```
 
-Launch **Wavefield** from the Applications menu or run:
+Press Super, search for **Wavefield** and click the application icon (or use
+Show Apps). Once running, right-click its dock icon and choose Pin to Dash
+or Add to Favorites to keep a launcher in the dock. Both Wavefield windows
+share the same desktop identity. Alternatively, run:
 
 ```bash
 wavefield
@@ -336,7 +361,7 @@ python wavefield.py --fullscreen --source YOUR_MONITOR_SOURCE
 - Tab or F2 (desktop mode): reopen or raise the settings window.
 - Space (desktop mode): pause or resume animation.
 - Q or Esc: quit.
-- C: switch between flat and cylindrical grid geometry.
+- C: cycle Flat, Thistledown, Vortex, Helix, Fracture and Event Horizon geometry.
 - G: toggle the grid.
 - E: toggle the electric filaments and impact rays (keep the glow and flash).
 - P: toggle floating motes.

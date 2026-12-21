@@ -12,12 +12,54 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 import wavefield as wf
-from app_config import Settings, SettingsStore, EFFECTS
+from app_config import Settings, SettingsStore, EFFECTS, GEOMETRIES
+from app_identity import APP_WM_CLASS, ICON_SIZES, icon_path
 from app_runtime import AudioInput, DisplayController, apply_effects, run_desktop
 from settings_ui import list_audio_sources, SettingsWindow
 from palettes import (DEFAULT_PALETTE, PALETTE_PRESETS, BAND_KEYS, rgb, shade_tones, WAVE_TONES, GRID_TONES,
                       palette_document, parse_palette_document, read_palette_file, write_palette_file,
                       MAX_CUSTOM_PALETTES, MAX_PALETTE_FILE_BYTES)
+
+class DesktopIdentityTests(unittest.TestCase):
+    def test_source_icons_are_complete_and_have_transparency(self):
+        import struct
+        for size in ICON_SIZES:
+            path=icon_path(size)
+            self.assertIsNotNone(path,size)
+            data=path.read_bytes()
+            self.assertEqual(data[:8],b"\x89PNG\r\n\x1a\n")
+            self.assertEqual(struct.unpack(">II",data[16:24]),(size,size))
+            self.assertEqual(data[25],6)   # PNG RGBA, including transparent corners
+        with self.assertRaises(ValueError):
+            icon_path(9)
+
+    def test_icon_lookup_supports_installed_prefix_and_missing_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            module=root/"usr/lib/wavefield/app_identity.py"
+            path=root/"usr/share/icons/hicolor/128x128/apps/wavefield.png"
+            path.parent.mkdir(parents=True)
+            path.touch()
+            with patch("app_identity.__file__",str(module)):
+                self.assertEqual(icon_path(128),path)
+                self.assertIsNone(icon_path(32))
+
+    def test_launcher_matches_application_identity(self):
+        text=(Path(__file__).resolve().parent.parent/"packaging/wavefield.desktop").read_text()
+        self.assertIn(f"StartupWMClass={APP_WM_CLASS}\n",text)
+        self.assertIn("Icon=wavefield\n",text)
+        self.assertIn("Exec=/usr/bin/wavefield --desktop-launch\n",text)
+        self.assertIn("TryExec=/usr/bin/wavefield\n",text)
+        self.assertIn("Terminal=false\n",text)
+        self.assertEqual(os.environ["SDL_VIDEO_X11_WMCLASS"],APP_WM_CLASS)
+
+    def test_window_icon_failure_is_nonfatal(self):
+        with patch.object(wf.pygame.display,"set_icon") as set_icon:
+            wf.set_window_icon()
+            self.assertEqual(set_icon.call_count,1)
+            set_icon.side_effect=wf.pygame.error("unavailable")
+            wf.set_window_icon()  # app still opens on backends without window icons
+
 
 class SettingsTests(unittest.TestCase):
     def test_defaults_validation_and_roundtrip(self):
@@ -37,19 +79,30 @@ class SettingsTests(unittest.TestCase):
             store.path.write_text("{bad json")
             self.assertEqual(store.load(),Settings())
 
-    def test_cylinder_setting_migrates_and_persists(self):
+    def test_geometry_setting_migrates_and_persists(self):
         with tempfile.TemporaryDirectory() as tmp:
             store=SettingsStore(Path(tmp)/"settings.json")
             store.path.write_text('{"gain":1.4}')
             cfg=store.load()
-            self.assertFalse(cfg.cylinder)
-            self.assertFalse(cfg.update({"cylinder":"true"}))
-            self.assertTrue(cfg.update({"cylinder":True}))
-            store.save(cfg)
-            self.assertTrue(store.load().cylinder)
+            self.assertEqual(cfg.geometry,"flat")
+            store.path.write_text('{"gain":1.4,"cylinder":true}')
+            cfg=store.load()
+            self.assertEqual(cfg.geometry,"thistledown")
+            self.assertEqual(cfg.gain,1.4)
+            store.path.write_text('{"cylinder":false}')
+            self.assertEqual(store.load().geometry,"flat")
+            for invalid in (True, 2, "tunnel", None):
+                self.assertFalse(cfg.update({"geometry":invalid}))
+            store.path.write_text('{"geometry":"cylinder"}')
+            self.assertEqual(store.load().geometry,"thistledown")
+            for geometry in GEOMETRIES:
+                cfg.update({"geometry":geometry})
+                store.save(cfg)
+                self.assertEqual(store.load().geometry,geometry)
+            self.assertNotIn("cylinder",json.loads(store.path.read_text()))
             r=Mock()
             apply_effects(r,cfg)
-            self.assertTrue(r.cylinder_mode)
+            self.assertEqual(r.geometry,"event-horizon")
 
     def test_rotation_settings_migrate_validate_and_persist(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -360,6 +413,33 @@ class RotationControlTests(unittest.TestCase):
         ui.send.assert_called_with("set",settings={"spin_rest":10,"spin_speed":1.},request_id=5)
         self.assertEqual(set(ui.rotation_pending),{"spin_rest","spin_speed"})
 
+class GeometryControlTests(unittest.TestCase):
+    def test_geometry_selection_survives_stale_acknowledgements(self):
+        ui=object.__new__(SettingsWindow)
+        ui.state={"settings":asdict(Settings()),"settings_ack":0}
+        ui.geometry_var=Mock()
+        ui.geometry_combo=Mock()
+        ui.geometry_status=Mock()
+        ui.geometry_pending=None
+        ui.effect_request_id=0
+        ui.updating=False
+        ui.send=Mock()
+        ui.geometry_var.get.return_value="Thistledown"
+        ui.on_geometry()
+        ui.send.assert_called_with("set",settings={"geometry":"thistledown"},request_id=1)
+        ui.geometry_var.get.return_value="Vortex"
+        ui.on_geometry()
+        ui.send.assert_called_with("set",settings={"geometry":"vortex"},request_id=2)
+        ui.state={"settings":asdict(Settings(geometry="thistledown")),"settings_ack":1}
+        ui.refresh_geometry_controls()
+        ui.geometry_var.set.assert_called_with("Vortex")
+        self.assertEqual(ui.geometry_pending[0],2)
+        ui.state={"settings":asdict(Settings(geometry="vortex")),"settings_ack":2}
+        ui.refresh_geometry_controls()
+        self.assertIsNone(ui.geometry_pending)
+        ui.geometry_var.set.assert_called_with("Vortex")
+
+
 class EffectControlTests(unittest.TestCase):
     def test_fast_clicks_are_not_overwritten_by_old_snapshots(self):
         ui=SettingsWindow.__new__(SettingsWindow)
@@ -591,11 +671,10 @@ class OffscreenAppTests(unittest.TestCase):
                     yield {"action":"set","settings":{"grid":True},"request_id":2}
                 if self.stage==6:
                     yield {"action":"set","settings":{key:False for key in EFFECTS},"request_id":3}
-                if self.stage==7:
-                    yield {"action":"set","settings":{"cylinder":True},"request_id":4}
-                if self.stage==8:
-                    yield {"action":"set","settings":{"cylinder":False},"request_id":5}
-                if self.stage==9:
+                if 7 <= self.stage <= 12:
+                    yield {"action":"set","settings":{"geometry":(*GEOMETRIES[1:],"flat")[self.stage-7]},
+                           "request_id":self.stage-3}
+                if self.stage==13:
                     yield {"action":"quit"}
             def close(self): pass
         bridge=Bridge()
@@ -605,7 +684,7 @@ class OffscreenAppTests(unittest.TestCase):
             result=original(renderer,ctx,t,dt,f)
             if result:
                 frames[bridge.stage]=(t,f.wave.copy(),renderer.effective_effects(),
-                    renderer.framebuffer.read(components=3,alignment=1))
+                    renderer.framebuffer.read(components=3,alignment=1),renderer.geometry)
             return result
         old=os.environ.get("SDL_VIDEODRIVER")
         wf.pygame.quit()
@@ -617,20 +696,21 @@ class OffscreenAppTests(unittest.TestCase):
                 run_desktop(wf,args,store=store,bridge=bridge)
                 # Same exact time and waveform sample, different real rendered
                 # pixels. Re-enabling grid reproduces the last visible frame.
-                for stage in (4,5,6,7,8):
+                for stage in range(4,13):
                     self.assertEqual(frames[2][0],frames[stage][0])
                     np.testing.assert_array_equal(frames[2][1],frames[stage][1])
                 self.assertNotEqual(frames[2][3],frames[4][3])
                 self.assertEqual(frames[2][3],frames[5][3])
                 self.assertTrue(all(not v for v in frames[6][2].values()))
-                self.assertTrue(frames[7][2]["cylinder"])
-                self.assertFalse(frames[8][2]["cylinder"])
-                self.assertNotEqual(frames[6][3],frames[7][3])
-                self.assertEqual(frames[6][3],frames[8][3])
-                for request_id in (1,2,3,4,5):
+                self.assertEqual(tuple(frames[i][4] for i in range(6,13)),
+                                 (*GEOMETRIES,"flat"))
+                self.assertEqual(len(set(frames[i][3] for i in range(6,12))),len(GEOMETRIES))
+                self.assertEqual(frames[6][3],frames[12][3])
+                for request_id in range(1,10):
                     confirmed=[x for x in bridge.states if x["settings_ack"]==request_id and not x["frame_pending"]]
                     self.assertTrue(confirmed,request_id)
                     self.assertEqual(confirmed[-1]["effects"],frames[request_id+3][2])
+                    self.assertEqual(confirmed[-1]["settings"]["geometry"],frames[request_id+3][4])
                 self.assertTrue(all(not getattr(store.load(),key) for key in EFFECTS))
         finally:
             wf.pygame.quit()

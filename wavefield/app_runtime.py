@@ -12,10 +12,9 @@ import sys
 import threading
 import time
 
-from app_config import Settings, SettingsStore, EFFECTS
+from app_config import Settings, SettingsStore, EFFECTS, GEOMETRIES
 
 EFFECT_ATTRIBUTES = {
-    "cylinder": "cylinder_mode",
     "grid": "grid_enabled", "electric": "electric_enabled",
     "pulses": "ripple_enabled", "impacts": "impacts_enabled",
     "afterglow": "afterglow_enabled", "motes": "particles_enabled",
@@ -242,6 +241,7 @@ class AudioInput:
                                 self.analyzer.raw_wave,self.analyzer.spectrum)
 
 def apply_effects(renderer, cfg):
+    renderer.geometry = cfg.geometry
     for key,attr in EFFECT_ATTRIBUTES.items():
         setattr(renderer,attr,getattr(cfg,key))
     renderer.gain = cfg.gain
@@ -270,8 +270,8 @@ def run_desktop(wf,args,store=None,bridge=None):
     faulthandler.enable()
     store = store or SettingsStore()
     cfg = store.load()
-    if getattr(args,"cylinder",False):
-        cfg.update({"cylinder":True})
+    if getattr(args,"geometry",None) is not None:
+        cfg.update({"geometry":args.geometry})
     if args.demo:
         cfg.update({"audio_mode":"demo"})
     elif args.source:
@@ -296,6 +296,7 @@ def run_desktop(wf,args,store=None,bridge=None):
     pg.display.gl_set_attribute(pg.GL_MULTISAMPLEBUFFERS,0)
     pg.display.gl_set_attribute(pg.GL_MULTISAMPLESAMPLES,0)
     pg.display.set_caption(f"Wavefield {wf.VERSION} — Tab Settings")
+    wf.set_window_icon()
     dw,dh = sizes[primary]
     pg.display.set_mode((min(1280,dw),min(720,dh)),pg.OPENGL|pg.DOUBLEBUF|pg.RESIZABLE,display=primary)
     from pygame._sdl2.video import Window
@@ -367,8 +368,8 @@ def run_desktop(wf,args,store=None,bridge=None):
             return cfg.display_index(pg.display.get_desktop_sizes())
 
         open_settings()
-        print("Tab/F2 settings | F11 fullscreen | Space pause | C cylinder | Q/Esc quit",flush=True)
-        keys = {pg.K_c:"cylinder",pg.K_g:"grid",pg.K_e:"electric",pg.K_p:"motes",pg.K_r:"pulses",pg.K_t:"twist"}
+        print("Tab/F2 settings | F11 fullscreen | Space pause | C geometry | Q/Esc quit",flush=True)
+        keys = {pg.K_g:"grid",pg.K_e:"electric",pg.K_p:"motes",pg.K_r:"pulses",pg.K_t:"twist"}
         while running:
             now = time.monotonic()
             dt = min(.1,max(.001,now-last))
@@ -387,6 +388,8 @@ def run_desktop(wf,args,store=None,bridge=None):
                             display.request_fullscreen(target(),now)
                     elif e.key == pg.K_SPACE:
                         paused = not paused
+                    elif e.key == pg.K_c:
+                        change_settings({"geometry":GEOMETRIES[(GEOMETRIES.index(cfg.geometry)+1)%len(GEOMETRIES)]})
                     elif e.key in keys:
                         key = keys[e.key]
                         change_settings({key:not getattr(cfg,key)})
