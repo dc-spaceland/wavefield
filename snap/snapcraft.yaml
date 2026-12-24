@@ -43,9 +43,9 @@ parts:
     build-packages:
       - python3
     # Match the native Ubuntu 24.04 package's Python ABI and rendering stack.
+    # CPython 3.12 is provided by core24; stage only additional modules/libs.
     # The GNOME extension supplies the GPU provider, not bundled host drivers.
     stage-packages:
-      - python3.12
       - python3-tk
       - python3-numpy
       - python3-pygame

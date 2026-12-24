@@ -5,9 +5,16 @@ set -eu
 : "${SNAP_USER_COMMON:?snap user-data directory missing}"
 export PATH="$SNAP/usr/bin:$SNAP/bin:$PATH"
 
-# Use the packaged Python interpreter and modules, not the caller's venv.
-export PYTHONHOME="$SNAP/usr"
-export PYTHONPATH="$SNAP/usr/lib/python3/dist-packages"
+# core24 supplies CPython 3.12 and its standard library in the confined
+# root filesystem. Snapcraft need not duplicate files supplied by the base.
+# Keep its Python prefix intact; add only the app's staged modules.
+python=/usr/bin/python3.12
+unset PYTHONHOME
+export PYTHONPATH="$SNAP/usr/lib/python3/dist-packages:$SNAP/usr/lib/python3.12:$SNAP/usr/lib/python3.12/lib-dynload"
+if [ ! -x "$python" ]; then
+    echo "Wavefield: core24 Python interpreter missing at $python" >&2
+    exit 127
+fi
 export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
 export TCL_LIBRARY="$SNAP/usr/share/tcltk/tcl8.6"
 export TK_LIBRARY="$SNAP/usr/share/tcltk/tk8.6"
@@ -32,11 +39,18 @@ mkdir -p "$XDG_CONFIG_HOME" "$XDG_STATE_HOME"
 # PulseAudio socket (also provided by PipeWire's PulseAudio compatibility layer).
 export PULSE_SERVER="${PULSE_SERVER:-unix:/run/user/$(id -u)/pulse/native}"
 
-# CI can validate Tcl, the bundled Python ABI and audio tools without a
+# CI can validate Tcl, the core24 Python ABI and audio tools without a
 # physical display, microphone, or running audio server.
 if [ "${1:-}" = "--snap-runtime-check" ]; then
-    exec "$SNAP/usr/bin/python3.12" -s -B -c '
-import numpy, pygame, moderngl, glcontext, tkinter, subprocess
+    exec "$python" -s -B -c '
+import sys, importlib, subprocess
+print("Python:", sys.executable, sys.version.split()[0], flush=True)
+print("Python search paths:", sys.path, flush=True)
+assert sys.version_info[:2] == (3, 12), "Expected core24 Python 3.12"
+for name in ("numpy", "pygame", "moderngl", "glcontext", "tkinter", "_tkinter"):
+    module = importlib.import_module(name)
+    print(name, getattr(module, "__file__", None), flush=True)
+tkinter = importlib.import_module("tkinter")
 tcl = tkinter.Tcl()
 print("Tcl", tcl.eval("info patchlevel"))
 for tool in ("pactl", "parec"):
@@ -48,7 +62,7 @@ if [ "${1:-}" = "--desktop-launch" ]; then
     shift
     state="$XDG_STATE_HOME/wavefield"
     if mkdir -p "$state"; then
-        exec "$SNAP/usr/bin/python3.12" -s -B "$SNAP/usr/lib/wavefield/wavefield.py" --app "$@" >"$state/wavefield.log" 2>&1
+        exec "$python" -s -B "$SNAP/usr/lib/wavefield/wavefield.py" --app "$@" >"$state/wavefield.log" 2>&1
     fi
 fi
-exec "$SNAP/usr/bin/python3.12" -s -B "$SNAP/usr/lib/wavefield/wavefield.py" --app "$@"
+exec "$python" -s -B "$SNAP/usr/lib/wavefield/wavefield.py" --app "$@"

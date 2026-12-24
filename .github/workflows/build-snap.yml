@@ -94,8 +94,10 @@ jobs:
           PYGAME_HIDE_SUPPORT_PROMPT: '1'
         run: |
           expected=$(/usr/bin/python3 scripts/version.py --app)
-          test "$(snap run wavefield --version)" = "$expected"
           snap run wavefield --snap-runtime-check
+          actual=$(snap run wavefield --version)
+          printf 'Expected version: %s\nInstalled version: %s\n' "$expected" "$actual"
+          test "$actual" = "$expected"
           output="$HOME/snap/wavefield/common"
           mkdir -p "$output"
           for mode in flat thistledown vortex helix fracture event-horizon; do

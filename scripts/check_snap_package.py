@@ -7,6 +7,7 @@ import importlib.util
 import os
 from pathlib import Path
 import subprocess
+import shlex
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,11 +45,18 @@ def check():
         assert os.access(launcher, os.X_OK)
         subprocess.run(["sh", "-n", str(launcher)], check=True)
 
-        # Stand-in interpreter checks exact routing and environment without
-        # depending on whichever Python/graphics packages the test host has.
-        python = stage / "usr/bin/python3.12"
+        # Mock the base's interpreter, not a staged interpreter. Substitute
+        # only the fixed core24 interpreter path in this disposable fixture.
+        # Nothing is installed or changed in the test host's /usr/bin.
+        python = Path(tmp) / "core24" / "usr/bin/python3.12"
+        python.parent.mkdir(parents=True)
+        script = launcher.read_text()
+        assert "python=/usr/bin/python3.12\n" in script
+        assert not (stage / "usr/bin/python3.12").exists()
+        launcher.write_text(script.replace(
+            "python=/usr/bin/python3.12\n", f"python={shlex.quote(str(python))}\n"))
         python.write_text("""#!/bin/sh
-printf 'pythonhome=%s\n' "$PYTHONHOME"
+printf 'pythonhome=%s\n' "${PYTHONHOME-unset}"
 printf 'pythonpath=%s\n' "$PYTHONPATH"
 printf 'config=%s\n' "$XDG_CONFIG_HOME"
 printf 'state=%s\n' "$XDG_STATE_HOME"
@@ -70,8 +78,9 @@ printf 'arg=%s\n' "$@"
         result = subprocess.run([str(launcher), "--demo", "--helix"], env=env,
                                 text=True, capture_output=True, check=True)
         for line in (
-            f"pythonhome={stage}/usr",
-            f"pythonpath={stage}/usr/lib/python3/dist-packages",
+            "pythonhome=unset",
+            f"pythonpath={stage}/usr/lib/python3/dist-packages:"
+            f"{stage}/usr/lib/python3.12:{stage}/usr/lib/python3.12/lib-dynload",
             f"config={common}/.config",
             f"state={common}/.local/state",
             f"pulse=unix:/run/user/{os.getuid()}/pulse/native",
