@@ -14,3 +14,13 @@ venv/
 .coverage
 /preview.png
 /wavefield/preview.png
+
+# Snapcraft build products and local Store credentials
+*.snap
+/dist-snap/
+/parts/
+/stage/
+/prime/
+/.snapcraft/
+/snap/.snapcraft/
+snapcraft-credentials*

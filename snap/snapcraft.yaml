@@ -1,0 +1,62 @@
+name: wavefield
+title: Wavefield
+base: core24
+adopt-info: wavefield
+summary: Real-time music visualizer with luminous 3D waveforms
+description: |
+  Wavefield transforms live system audio into glowing waveforms, scrolling
+  spectral terrain, electrical sparks and music-driven rotation.
+
+  Choose from six visualization modes, use a selected display in fullscreen,
+  and customize visual effects, audio sensitivity and shareable color palettes.
+  Press Tab or F2 for settings. A synthetic demo works without audio capture.
+
+  Wavefield analyzes audio locally in memory and does not save or transmit it.
+license: MIT
+website: https://github.com/dc-spaceland/wavefield
+source-code: https://github.com/dc-spaceland/wavefield
+issues: https://github.com/dc-spaceland/wavefield/issues
+icon: packaging/wavefield.png
+grade: stable
+confinement: strict
+platforms:
+  amd64:
+    build-on: [amd64]
+    build-for: [amd64]
+
+apps:
+  wavefield:
+    command: usr/bin/wavefield-snap
+    desktop: usr/share/applications/wavefield.desktop
+    # Supplies the desktop runtime, X11/XWayland and the gpu-2404 Mesa
+    # provider/driver wrapper. Let that wrapper manage the host GPU paths.
+    extensions: [gnome]
+    plugs:
+      - audio-playback
+      - audio-record
+      - home
+
+parts:
+  wavefield:
+    plugin: nil
+    source: .
+    build-packages:
+      - python3
+    # Match the native Ubuntu 24.04 package's Python ABI and rendering stack.
+    # The GNOME extension supplies the GPU provider, not bundled host drivers.
+    stage-packages:
+      - python3.12
+      - python3-tk
+      - python3-numpy
+      - python3-pygame
+      - python3-moderngl
+      - python3-glcontext
+      - pulseaudio-utils
+      - libgl1
+      - libegl1
+    override-pull: |
+      craftctl default
+      craftctl set version="$(python3 scripts/version.py --app)"
+    override-build: |
+      craftctl default
+      sh snap/local/install-app.sh "$CRAFT_PART_INSTALL"

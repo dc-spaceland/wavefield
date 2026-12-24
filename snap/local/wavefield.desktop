@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Wavefield
+GenericName=Audio Visualizer
+Comment=Live system audio visualizer
+Exec=wavefield --desktop-launch
+Icon=${SNAP}/usr/share/icons/hicolor/256x256/apps/wavefield.png
+Terminal=false
+Categories=AudioVideo;Audio;
+StartupNotify=false
+StartupWMClass=Wavefield
+Keywords=audio;music;visualizer;waveform;spectrum;oscilloscope;

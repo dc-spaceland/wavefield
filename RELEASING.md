@@ -38,6 +38,14 @@ The default workflow token is read-only for all builds; only the separate
 tag-triggered publisher receives `contents: write`. All actions are pinned
 to full upstream commit SHAs and Dependabot checks action updates monthly.
 
+The independent Snap workflow builds and tests the core24 amd64 package on
+the same triggers. Successful version tags publish to the Snap Store's
+`latest/edge` channel once the maintainer has configured its scoped secret.
+Stable Snap promotion is intentionally manual. See [SNAP.md](SNAP.md)
+for first publishing, credentials, review and hardware testing. No changes to
+the existing Debian release or GitHub tag are needed to publish the initial
+0.37.0 Snap.
+
 ## Cut the first release
 
 Wait until the main-branch workflow passes. Download its Actions artifact

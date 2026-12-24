@@ -1,0 +1,170 @@
+name: Build and publish Wavefield Snap
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish_edge:
+        description: Publish the validated main-branch build to latest/edge
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate version and package sources
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            /usr/bin/python3 scripts/version.py --check-tag "$GITHUB_REF_NAME"
+          fi
+          /usr/bin/python3 scripts/version.py --app
+          sudo apt-get update
+          sudo apt-get install -y desktop-file-utils squashfs-tools
+          /usr/bin/python3 scripts/check_snap_package.py
+          # desktop-file-validate does not know snapd's icon placeholder.
+          sed 's|\${SNAP}|/snap/wavefield/current|g' snap/local/wavefield.desktop > "$RUNNER_TEMP/wavefield.desktop"
+          desktop-file-validate "$RUNNER_TEMP/wavefield.desktop"
+
+      - name: Set up isolated Snapcraft build environment
+        shell: bash
+        run: |
+          sudo snap install snapcraft --classic
+          if ! snap list lxd >/dev/null 2>&1; then
+            sudo snap install lxd --channel=5.21/stable
+          fi
+          sudo lxd waitready
+          sudo lxd init --auto
+          sudo usermod -aG lxd "$USER"
+          sg lxd -c 'lxc info'
+          snapcraft --version
+
+      - name: Build Snap in LXD
+        shell: bash
+        env:
+          SNAPCRAFT_BUILD_INFO: '1'
+        run: |
+          mkdir -p dist-snap
+          sg lxd -c 'snapcraft pack --use-lxd --output dist-snap'
+          shopt -s nullglob
+          packages=(dist-snap/*.snap)
+          test "${#packages[@]}" -eq 1
+          expected=$(/usr/bin/python3 scripts/version.py --app)
+          test "${packages[0]}" = "dist-snap/wavefield_${expected}_amd64.snap"
+          (cd dist-snap && sha256sum ./*.snap > SHA256SUMS && sha256sum -c SHA256SUMS)
+          unsquashfs -cat "${packages[0]}" meta/snap.yaml
+
+      - name: Install and inspect strict Snap
+        shell: bash
+        run: |
+          # Install the content providers explicitly for the unsigned CI build.
+          for provider in core24 gnome-46-2404 mesa-2404 gtk-common-themes; do
+            if ! snap list "$provider" >/dev/null 2>&1; then
+              sudo snap install "$provider"
+            fi
+          done
+          sudo snap install --dangerous dist-snap/*.snap
+          snap list wavefield
+          # Local unsigned builds may not receive the Store's content
+          # auto-connections. Connect only the named runtime providers if needed.
+          for interface in gnome-46-2404 gpu-2404; do
+            if snap connections wavefield | awk -v plug="wavefield:$interface" '$2 == plug && $3 == "-" {found=1} END {exit !found}'; then
+              if [[ "$interface" == gpu-2404 ]]; then
+                sudo snap connect wavefield:gpu-2404 mesa-2404:gpu-2404
+              else
+                sudo snap connect wavefield:gnome-46-2404 gnome-46-2404:gnome-46-2404
+              fi
+            fi
+          done
+          snap connections wavefield
+          test -f /var/lib/snapd/desktop/applications/wavefield_wavefield.desktop
+          grep -F 'StartupWMClass=Wavefield' /var/lib/snapd/desktop/applications/wavefield_wavefield.desktop
+
+      - name: Verify installed executable and render every geometry
+        shell: bash
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          EGL_PLATFORM: surfaceless
+          PYGAME_HIDE_SUPPORT_PROMPT: '1'
+        run: |
+          expected=$(/usr/bin/python3 scripts/version.py --app)
+          test "$(snap run wavefield --version)" = "$expected"
+          snap run wavefield --snap-runtime-check
+          output="$HOME/snap/wavefield/common"
+          mkdir -p "$output"
+          for mode in flat thistledown vortex helix fracture event-horizon; do
+            snap run wavefield --"$mode" --preview "$output/preview-$mode.png" --render-height 540
+          done
+          /usr/bin/python3 - "$output"/preview-*.png <<'PY'
+          from pathlib import Path
+          import struct, sys
+          assert len(sys.argv) == 7, "Expected six render previews"
+          for filename in sys.argv[1:]:
+              data = Path(filename).read_bytes()
+              assert data[:8] == b"\x89PNG\r\n\x1a\n" and len(data) > 10000
+              width, height = struct.unpack(">II", data[16:24])
+              assert width >= 960 and height >= 540, (width, height)
+              print(f"{Path(filename).name}: {width}x{height}")
+          PY
+
+      - name: Upload validated Snap and checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wavefield-snap-amd64
+          path: |
+            dist-snap/*.snap
+            dist-snap/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-edge:
+    # No Store secret in the build or PR jobs, including builds of fork PRs.
+    if: >-
+      (github.event_name == 'push' && github.ref_type == 'tag') ||
+      (github.event_name == 'workflow_dispatch' &&
+       github.ref == 'refs/heads/main' && inputs.publish_edge)
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: wavefield-snap-edge
+      cancel-in-progress: false
+    steps:
+      - name: Retrieve tested artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wavefield-snap-amd64
+          path: dist-snap
+
+      - name: Install Snapcraft
+        run: sudo snap install snapcraft --classic
+
+      - name: Publish tested package to latest/edge
+        shell: bash
+        env:
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+        run: |
+          if [[ -z "$SNAPCRAFT_STORE_CREDENTIALS" ]]; then
+            echo "::error::Create the scoped SNAPCRAFT_STORE_CREDENTIALS repository secret first (see SNAP.md)."
+            exit 1
+          fi
+          cd dist-snap
+          sha256sum -c SHA256SUMS
+          shopt -s nullglob
+          packages=(*.snap)
+          test "${#packages[@]}" -eq 1
+          snapcraft upload --release=latest/edge "${packages[0]}"

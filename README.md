@@ -48,6 +48,15 @@ To try the effect without an audio source, run `wavefield --demo`.
 Normal launching monitors the selected audio input; no audio is recorded to
 disk or sent over the network.
 
+### Snap Store
+
+Wavefield also has a strictly confined amd64 Snap build, with automated builds
+and edge-channel publishing. After the first Store revision is released, the
+package will be available at [snapcraft.io/wavefield](https://snapcraft.io/wavefield).
+See [Snap installation, audio permissions, and publishing](SNAP.md).
+Snap and Debian installations use separate settings; export/import palette JSON
+to transfer color palettes between them.
+
 ## Features and controls
 
 - Windowed startup; fullscreen on a selected display (F11).

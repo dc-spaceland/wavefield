@@ -1,0 +1,54 @@
+#!/bin/sh
+# The GNOME extension runs before this launcher. Preserve its GPU/library paths.
+set -eu
+: "${SNAP:?launch via snap run wavefield}"
+: "${SNAP_USER_COMMON:?snap user-data directory missing}"
+export PATH="$SNAP/usr/bin:$SNAP/bin:$PATH"
+
+# Use the packaged Python interpreter and modules, not the caller's venv.
+export PYTHONHOME="$SNAP/usr"
+export PYTHONPATH="$SNAP/usr/lib/python3/dist-packages"
+export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
+export TCL_LIBRARY="$SNAP/usr/share/tcltk/tcl8.6"
+export TK_LIBRARY="$SNAP/usr/share/tcltk/tk8.6"
+# Debian's BLAS/LAPACK alternatives may not be installed at extraction time.
+triplet=x86_64-linux-gnu
+export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$SNAP/usr/lib/$triplet/blas:$SNAP/usr/lib/$triplet/lapack"
+
+# glcontext otherwise relies on the base's ldconfig cache, which does not
+# describe the GPU content snap. Resolve these sonames via the wrapper.
+export GLCONTEXT_LINUX_LIBGL="${GLCONTEXT_LINUX_LIBGL:-libGL.so.1}"
+export GLCONTEXT_LINUX_LIBEGL="${GLCONTEXT_LINUX_LIBEGL:-libEGL.so.1}"
+export GLCONTEXT_LINUX_LIBX11="${GLCONTEXT_LINUX_LIBX11:-libX11.so.6}"
+
+# Stable per-user paths across snap revisions; never overwrite the native
+# Debian package's preferences. Palette import/export uses the home plug.
+export XDG_CONFIG_HOME="$SNAP_USER_COMMON/.config"
+export XDG_STATE_HOME="$SNAP_USER_COMMON/.local/state"
+mkdir -p "$XDG_CONFIG_HOME" "$XDG_STATE_HOME"
+
+# The snap-private runtime directory differs from the host audio socket path.
+# Respect an explicitly selected server; otherwise use the session's native
+# PulseAudio socket (also provided by PipeWire's PulseAudio compatibility layer).
+export PULSE_SERVER="${PULSE_SERVER:-unix:/run/user/$(id -u)/pulse/native}"
+
+# CI can validate Tcl, the bundled Python ABI and audio tools without a
+# physical display, microphone, or running audio server.
+if [ "${1:-}" = "--snap-runtime-check" ]; then
+    exec "$SNAP/usr/bin/python3.12" -s -B -c '
+import numpy, pygame, moderngl, glcontext, tkinter, subprocess
+tcl = tkinter.Tcl()
+print("Tcl", tcl.eval("info patchlevel"))
+for tool in ("pactl", "parec"):
+    subprocess.run([tool, "--version"], check=True)
+print("Snap Python, Tcl and audio clients loaded.")
+'
+fi
+if [ "${1:-}" = "--desktop-launch" ]; then
+    shift
+    state="$XDG_STATE_HOME/wavefield"
+    if mkdir -p "$state"; then
+        exec "$SNAP/usr/bin/python3.12" -s -B "$SNAP/usr/lib/wavefield/wavefield.py" --app "$@" >"$state/wavefield.log" 2>&1
+    fi
+fi
+exec "$SNAP/usr/bin/python3.12" -s -B "$SNAP/usr/lib/wavefield/wavefield.py" --app "$@"
