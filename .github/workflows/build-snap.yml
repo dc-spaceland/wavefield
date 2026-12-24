@@ -40,26 +40,18 @@ jobs:
           sed 's|\${SNAP}|/snap/wavefield/current|g' snap/local/wavefield.desktop > "$RUNNER_TEMP/wavefield.desktop"
           desktop-file-validate "$RUNNER_TEMP/wavefield.desktop"
 
-      - name: Set up isolated Snapcraft build environment
+      - name: Set up Snapcraft on disposable Ubuntu runner
         shell: bash
         run: |
           sudo snap install snapcraft --classic
-          if ! snap list lxd >/dev/null 2>&1; then
-            sudo snap install lxd --channel=5.21/stable
-          fi
-          sudo lxd waitready
-          sudo lxd init --auto
-          sudo usermod -aG lxd "$USER"
-          sg lxd -c 'lxc info'
           snapcraft --version
 
-      - name: Build Snap in LXD
+      - name: Build Snap on Ubuntu 24.04
         shell: bash
-        env:
-          SNAPCRAFT_BUILD_INFO: '1'
         run: |
           mkdir -p dist-snap
-          sg lxd -c 'snapcraft pack --use-lxd --output dist-snap'
+          sudo env SNAPCRAFT_BUILD_INFO=1 /snap/bin/snapcraft pack --destructive-mode --output dist-snap
+          sudo chown -R "$(id -u):$(id -g)" dist-snap
           shopt -s nullglob
           packages=(dist-snap/*.snap)
           test "${#packages[@]}" -eq 1

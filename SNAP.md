@@ -157,7 +157,7 @@ the listing summary, description, category and screenshots in the dashboard.
 
 The independent workflow builds on main, pull requests, version tag pushes,
 and manual dispatches. It validates source staging and version, builds
-inside LXD, installs the unsigned artifact under strict confinement on
+on a disposable Ubuntu 24.04 GitHub runner, installs the unsigned artifact under strict confinement on
 the disposable runner, verifies the installed desktop entry and Python/Tcl
 runtime, and renders all six geometries using software EGL. It saves a
 Snap and SHA-256 checksum as the `wavefield-snap-amd64` Actions artifact.
