@@ -53,7 +53,7 @@ APPROACH_WIDTH = 4.2
 SCROLL_SPEED = 2.8
 FAR_Z = -42.0
 NEAR_Z = 10.0
-VERSION = "0.37.0"
+VERSION = "0.37.1"
 # Closed geometries share the same evenly spaced spectrum lanes.
 CYLINDER_RADIUS = 4.15
 CYLINDER_RELIEF = 2.40

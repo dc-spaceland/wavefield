@@ -197,6 +197,18 @@ class SettingsWindow:
         self.audio_status.pack(anchor="w",pady=(4,0))
         self.source_status=ttk.Label(audio,text="",style="Muted.TLabel",wraplength=365)
         self.source_status.pack(anchor="w")
+        # Only displayed when the renderer reports a missing Snap plug.
+        self.permission_frame=ttk.Frame(audio)
+        ttk.Label(self.permission_frame,text="Audio permission",
+                  style="Accent.TLabel").pack(anchor="w",pady=(3,4))
+        ttk.Label(self.permission_frame,text="Run this command in Terminal, then select Retry input.",
+                  wraplength=365,style="Muted.TLabel").pack(anchor="w")
+        self.permission_command=tk.StringVar()
+        ttk.Entry(self.permission_frame,textvariable=self.permission_command,
+                  state="readonly",font=("Monospace",9)).pack(fill="x",pady=(5,5))
+        self.permission_copy=ttk.Button(self.permission_frame,text="Copy command",
+                                        command=self.copy_permission_command)
+        self.permission_copy.pack(anchor="w")
         playback=self.section(general,"Playback")
         row=ttk.Frame(playback); row.pack(fill="x")
         self.pause_button=ttk.Button(row,text="Pause animation",command=lambda:self.send("pause"))
@@ -832,6 +844,24 @@ class SettingsWindow:
         if value is not None:
             self.set_value("target_display",value)
 
+    def copy_permission_command(self):
+        command=self.permission_command.get()
+        if command:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(command)
+            self.permission_copy.configure(text="Copied ✓")
+            self.root.after(1800,lambda:self.permission_copy.configure(text="Copy command"))
+
+    def refresh_permission_controls(self):
+        command=self.state.get("audio_permission_command","")
+        if self.state.get("audio_permission_required") and command:
+            self.permission_command.set(command)
+            if not self.permission_frame.winfo_manager():
+                self.permission_frame.pack(fill="x",pady=(8,0))
+        else:
+            self.permission_frame.pack_forget()
+            self.permission_command.set("")
+
     def on_audio(self,_):
         choice=self.audio_choices.get(self.input_var.get())
         if choice is not None and not self.updating:
@@ -869,9 +899,13 @@ class SettingsWindow:
         selected=(cfg.get("audio_mode","system"),cfg.get("source","") if cfg.get("audio_mode")=="source" else "")
         if selected[0]=="source" and selected not in choices.values():
             choices["Unavailable — "+selected[1]]=selected
+        temporary_label="Temporary demo — audio permission needed"
+        if self.state.get("audio_permission_demo"):
+            choices[temporary_label]=None
         self.audio_choices=choices
         self.input_combo.configure(values=list(choices))
-        self.input_var.set(next((k for k,v in choices.items() if v==selected),"Default system output"))
+        self.input_var.set(temporary_label if self.state.get("audio_permission_demo") else
+                           next((k for k,v in choices.items() if v==selected),"Default system output"))
 
     def update_state(self,state):
         if not isinstance(state,dict) or state.get("type")!="state":
@@ -895,6 +929,7 @@ class SettingsWindow:
             self.full_button.configure(state="disabled" if state.get("moving") else "normal")
             self.rebuild_sources()
             self.audio_status.configure(text=state.get("audio_status",""))
+            self.refresh_permission_controls()
             self.refresh_geometry_controls()
             self.refresh_effect_controls()
             self.refresh_rotation_controls()

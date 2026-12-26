@@ -21,7 +21,7 @@ def check():
                        cwd=ROOT, check=True)
         app = stage / "usr/lib/wavefield"
         modules = {"wavefield", "app_config", "app_identity", "app_runtime",
-                   "settings_ui", "palettes"}
+                   "settings_ui", "palettes", "audio_permissions"}
         assert {p.stem for p in app.glob("*.py")} == modules
         for module in modules:
             assert (app / f"{module}.py").read_bytes() == (

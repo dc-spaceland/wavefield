@@ -43,7 +43,7 @@ export PULSE_SERVER="${PULSE_SERVER:-unix:/run/user/$(id -u)/pulse/native}"
 # physical display, microphone, or running audio server.
 if [ "${1:-}" = "--snap-runtime-check" ]; then
     exec "$python" -s -B -c '
-import sys, importlib, subprocess
+import os, sys, importlib, subprocess
 print("Python:", sys.executable, sys.version.split()[0], flush=True)
 print("Python search paths:", sys.path, flush=True)
 assert sys.version_info[:2] == (3, 12), "Expected core24 Python 3.12"
@@ -55,6 +55,11 @@ tcl = tkinter.Tcl()
 print("Tcl", tcl.eval("info patchlevel"))
 for tool in ("pactl", "parec"):
     subprocess.run([tool, "--version"], check=True)
+sys.path.insert(0, os.path.join(os.environ["SNAP"], "usr/lib/wavefield"))
+from audio_permissions import AudioPermission, snap_audio_permission
+permission = snap_audio_permission()
+print("Snap audio permission:", permission.value, flush=True)
+assert permission in (AudioPermission.CONNECTED, AudioPermission.DISCONNECTED), "Could not check Snap audio-record permission"
 print("Snap Python, Tcl and audio clients loaded.")
 '
 fi

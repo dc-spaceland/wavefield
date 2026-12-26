@@ -1,5 +1,5 @@
 Package: wavefield
-Version: 0.37.0-2
+Version: 0.37.1-1
 Section: sound
 Priority: optional
 Architecture: amd64

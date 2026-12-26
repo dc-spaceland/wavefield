@@ -15,6 +15,7 @@ import wavefield as wf
 from app_config import Settings, SettingsStore, EFFECTS, GEOMETRIES
 from app_identity import APP_WM_CLASS, ICON_SIZES, icon_path
 from app_runtime import AudioInput, DisplayController, apply_effects, run_desktop
+from audio_permissions import AudioPermission
 from settings_ui import list_audio_sources, SettingsWindow
 from palettes import (DEFAULT_PALETTE, PALETTE_PRESETS, BAND_KEYS, rgb, shade_tones, WAVE_TONES, GRID_TONES,
                       palette_document, parse_palette_document, read_palette_file, write_palette_file,
@@ -575,6 +576,97 @@ class InputTests(unittest.TestCase):
         audio.configure(Settings(audio_mode="demo"))
         self.assertIsNone(audio.capture)
         self.assertIn("demo",audio.status)
+
+    def test_snap_denial_does_not_start_capture_and_retry_works(self):
+        fake=Mock()
+        fake.AudioAnalyzer.side_effect=wf.AudioAnalyzer
+        fake.Features=wf.Features
+        fake.demo_features=wf.demo_features
+        fake.AudioCapture.return_value=Mock(error=None)
+        audio=AudioInput(fake)
+        cfg=Settings(audio_mode="source",source="test.monitor")
+        with patch("app_runtime.snap_audio_permission",return_value=AudioPermission.DISCONNECTED):
+            audio.configure(cfg)
+            self.assertTrue(audio.permission_required)
+            self.assertFalse(audio.permission_demo)
+            self.assertIsNone(audio.capture)
+            self.assertIn("permission",audio.status.lower())
+            fake.AudioCapture.assert_not_called()
+            # An explicit temporary demo preserves saved source and never
+            # calls the live backend; a denied retry keeps playing the demo.
+            audio.configure(cfg,temporary_demo=True)
+            self.assertTrue(audio.permission_demo)
+            self.assertEqual(audio.mode,"demo")
+            self.assertEqual(cfg.audio_mode,"source")
+            self.assertEqual(cfg.source,"test.monitor")
+            audio.features(1.,.9,1/30,1.)
+            audio.configure(cfg,demo_on_denial=True)
+            self.assertTrue(audio.permission_demo)
+            fake.AudioCapture.assert_not_called()
+        with patch("app_runtime.snap_audio_permission",return_value=AudioPermission.CONNECTED):
+            audio.configure(cfg,demo_on_denial=True)
+            self.assertFalse(audio.permission_required)
+            self.assertFalse(audio.permission_demo)
+            self.assertEqual(audio.mode,"source")
+            fake.AudioCapture.assert_called_once_with("test.monitor")
+        with patch("app_runtime.snap_audio_permission",return_value=AudioPermission.DISCONNECTED):
+            fake.AudioCapture.return_value.error="Capture ended"
+            audio.features(2.,1.9,1/30,2.)
+            self.assertTrue(audio.permission_required)
+            self.assertIsNone(audio.capture)
+
+    def test_demo_never_checks_or_captures_and_quit_never_opens_display(self):
+        fake=Mock()
+        fake.AudioAnalyzer.side_effect=wf.AudioAnalyzer
+        audio=AudioInput(fake)
+        with patch("app_runtime.snap_audio_permission") as check:
+            audio.configure(Settings(audio_mode="demo"))
+            self.assertFalse(audio.permission_required)
+            check.assert_not_called()
+            fake.AudioCapture.assert_not_called()
+        # Cancel startup before any SDL or GL creation or settings writes.
+        store=Mock()
+        store.load.return_value=Settings()
+        args=argparse.Namespace(geometry=None,demo=False,source=None,display=None,
+                                fps=30,render_height=1080,fullscreen=False)
+        with patch("app_runtime.startup_audio_choice",return_value="quit"):
+            run_desktop(fake,args,store=store,bridge=Mock())
+        fake.pygame.display.init.assert_not_called()
+        store.save.assert_not_called()
+
+    def test_temporary_demo_honors_no_capture_even_if_permission_changes(self):
+        fake=Mock()
+        fake.AudioAnalyzer.side_effect=wf.AudioAnalyzer
+        audio=AudioInput(fake)
+        cfg=Settings()
+        with patch("app_runtime.snap_audio_permission",return_value=AudioPermission.CONNECTED) as check:
+            audio.configure(cfg,temporary_demo=True)
+            self.assertTrue(audio.permission_demo)
+            self.assertEqual(audio.mode,"demo")
+            self.assertEqual(cfg.audio_mode,"system")
+            check.assert_not_called()
+            fake.AudioCapture.assert_not_called()
+
+    def test_permission_settings_banner_and_temporary_source(self):
+        ui=SettingsWindow.__new__(SettingsWindow)
+        ui.sources=[]
+        ui.input_combo=Mock()
+        ui.input_var=Mock()
+        ui.permission_frame=Mock()
+        ui.permission_frame.winfo_manager.return_value=""
+        ui.permission_command=Mock()
+        ui.state={"settings":{"audio_mode":"system"},
+                  "audio_permission_required":True,"audio_permission_demo":True,
+                  "audio_permission_command":"sudo snap connect wavefield:audio-record"}
+        ui.rebuild_sources()
+        ui.input_var.set.assert_called_once_with("Temporary demo — audio permission needed")
+        self.assertIsNone(ui.audio_choices["Temporary demo — audio permission needed"])
+        ui.refresh_permission_controls()
+        ui.permission_command.set.assert_called_once_with("sudo snap connect wavefield:audio-record")
+        ui.permission_frame.pack.assert_called_once()
+        ui.state={"settings":{"audio_mode":"system"}}
+        ui.refresh_permission_controls()
+        ui.permission_frame.pack_forget.assert_called_once()
 
     def test_source_enumeration_labels_monitor_vs_input(self):
         with patch("settings_ui.subprocess.run") as call:

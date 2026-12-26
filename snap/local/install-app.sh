@@ -3,7 +3,7 @@
 set -eu
 dest="${1:?usage: install-app.sh staging-directory}"
 install -d "$dest/usr/lib/wavefield" "$dest/usr/share/doc/wavefield"
-for module in wavefield app_config app_identity app_runtime settings_ui palettes; do
+for module in wavefield app_config app_identity app_runtime settings_ui palettes audio_permissions; do
     install -m 644 "wavefield/$module.py" "$dest/usr/lib/wavefield/$module.py"
 done
 install -Dm755 snap/local/wavefield-snap "$dest/usr/bin/wavefield-snap"

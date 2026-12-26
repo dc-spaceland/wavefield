@@ -32,7 +32,7 @@ sha256sum -c SHA256SUMS
 ```
 
 ```bash
-sudo apt install ./wavefield_0.37.0-2_amd64.deb
+sudo apt install ./wavefield_0.37.1-1_amd64.deb
 ```
 
 After installing, open **Show Apps** (or press Super and search for
@@ -50,9 +50,17 @@ disk or sent over the network.
 
 ### Snap Store
 
-Wavefield also has a strictly confined amd64 Snap build, with automated builds
-and edge-channel publishing. After the first Store revision is released, the
-package will be available at [snapcraft.io/wavefield](https://snapcraft.io/wavefield).
+Wavefield is available on the [Snap Store](https://snapcraft.io/wavefield).
+Install the strictly confined amd64 Snap:
+
+```bash
+sudo snap install wavefield
+```
+
+If the audio-record interface is not connected, Wavefield displays a setup
+dialog with a copyable command, a permission recheck, and a temporary demo
+option. Users can grant access explicitly without changing the app's sandbox.
+
 See [Snap installation, audio permissions, and publishing](SNAP.md).
 Snap and Debian installations use separate settings; export/import palette JSON
 to transfer color palettes between them.

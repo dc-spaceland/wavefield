@@ -13,6 +13,8 @@ import threading
 import time
 
 from app_config import Settings, SettingsStore, EFFECTS, GEOMETRIES
+from audio_permissions import (AudioPermission, snap_audio_permission, startup_audio_choice,
+                               audio_connect_command)
 
 EFFECT_ATTRIBUTES = {
     "grid": "grid_enabled", "electric": "electric_enabled",
@@ -194,19 +196,34 @@ class AudioInput:
         self.mode = "system"
         self.status = "No audio input"
         self.source = ""
+        self.permission_required = False
+        self.permission_demo = False
 
     def close(self):
         if self.capture is not None:
             self.capture.close()
             self.capture = None
 
-    def configure(self, settings):
+    def configure(self, settings, *, temporary_demo=False, demo_on_denial=False):
         self.close()
         self.analyzer = self.wf.AudioAnalyzer()
         self.mode = settings.audio_mode
         self.source = ""
+        self.permission_required = False
+        self.permission_demo = False
         if self.mode == "demo":
             self.status = "Synthetic demo • no audio capture"
+            return
+        # An explicit temporary demo must never start capture, even if the
+        # permission happens to be granted while the setup dialog is closing.
+        if temporary_demo or snap_audio_permission() == AudioPermission.DISCONNECTED:
+            self.permission_required = True
+            self.permission_demo = temporary_demo or demo_on_denial
+            if self.permission_demo:
+                self.mode = "demo"
+                self.status = "Temporary demo • no audio capture. Retry input to enable live audio."
+            else:
+                self.status = "Live audio unavailable: Snap audio permission is not enabled."
             return
         try:
             if self.mode == "source":
@@ -233,6 +250,11 @@ class AudioInput:
                 self.status = "Audio disconnected: "+self.capture.error+" — choose or retry an input."
                 self.close()
                 self.analyzer = self.wf.AudioAnalyzer()
+                # A revoked plug may terminate an active capture. Re-check
+                # once on failure, not on every visualizer frame.
+                if snap_audio_permission() == AudioPermission.DISCONNECTED:
+                    self.permission_required = True
+                    self.status = "Audio permission disconnected. Grant permission and retry input."
             else:
                 pcm,seq = self.capture.snapshot()
                 return self.analyzer.update(pcm,seq,dt,real_time)
@@ -282,6 +304,11 @@ def run_desktop(wf,args,store=None,bridge=None):
         cfg.update({"fps":args.fps})
     if args.render_height != 1080:
         cfg.update({"render_height":args.render_height})
+    permission_choice = startup_audio_choice(cfg.audio_mode)
+    if permission_choice == "quit":
+        return
+    # Keep cfg's preferred input intact; the user can retry it in Settings.
+    temporary_demo = permission_choice == "demo"
     bridge = bridge or SettingsBridge()
     pg.display.init()
     sizes = pg.display.get_desktop_sizes()
@@ -310,7 +337,7 @@ def run_desktop(wf,args,store=None,bridge=None):
     try:
         renderer = wf.Renderer(ctx,cfg.render_height)
         apply_effects(renderer,cfg)
-        audio.configure(cfg)
+        audio.configure(cfg, temporary_demo=temporary_demo)
         clock = pg.time.Clock()
         start = last = time.monotonic()
         elapsed = previous = 0.0
@@ -336,6 +363,9 @@ def run_desktop(wf,args,store=None,bridge=None):
                 "spin_wait":round(renderer.orientation.spin_wait(),1),
                 "actual_display":window.display_index,"fullscreen":display.fullscreen,
                 "moving":display.pending is not None,"paused":paused,"audio_status":audio.status,
+                "audio_permission_required":audio.permission_required,
+                "audio_permission_demo":audio.permission_demo,
+                "audio_permission_command":audio_connect_command() if audio.permission_required else "",
                 "display_status":display.status,"save_status":save_error,"fps":round(clock.get_fps(),1),
                 "render_size":list(renderer.size),"rms":round(audio.analyzer.rms,4),
                 "spin_count":renderer.orientation.spin_count,"version":wf.VERSION,
@@ -361,9 +391,13 @@ def run_desktop(wf,args,store=None,bridge=None):
                     print("Effects: " + ", ".join(f"{key}={'on' if value else 'off'}"
                           for key,value in renderer.effective_effects().items()),flush=True)
                 if (cfg.audio_mode,cfg.source) != old_audio:
-                    audio.configure(cfg)
+                    audio.configure(cfg, demo_on_denial=audio.permission_demo)
                 dirty = True
                 frame_pending = True
+            elif isinstance(patch,dict) and audio.permission_demo and patch.get("audio_mode") == cfg.audio_mode:
+                # Selecting the already-preferred live input also retries
+                # after a temporary demo; no settings change is needed.
+                audio.configure(cfg, demo_on_denial=True)
         def target():
             return cfg.display_index(pg.display.get_desktop_sizes())
 
@@ -446,7 +480,7 @@ def run_desktop(wf,args,store=None,bridge=None):
                 elif action == "spin" and cfg.twist:
                     renderer.orientation.request_spin()
                 elif action == "retry_audio":
-                    audio.configure(cfg)
+                    audio.configure(cfg, demo_on_denial=audio.permission_demo)
                 elif action == "reset":
                     defaults=asdict(Settings())
                     defaults.pop("custom_palettes")  # saved palettes are never reset

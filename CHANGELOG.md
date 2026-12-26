@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.37.1 — Snap audio setup
+
+- Detect a disconnected Snap audio-record interface before opening the visualizer.
+- Add an audio setup dialog with a copyable permission command, a real permission
+  recheck, temporary demo mode, and an exit option. No automatic sudo invocation.
+- Surface permission instructions in Settings and allow live audio to be retried
+  without rewriting the preferred input or disrupting the renderer.
+- Keep Debian and explicitly selected demo launches free of Snap-specific prompts.
+- Extend regression and confined-runtime checks for audio permission detection.
+
 ## 0.37.0 — six geometry modes and desktop polish
 
 - Add Vortex, Helix, Fracture and Event Horizon; retire the exterior Cylinder.

@@ -1,4 +1,4 @@
-# Wavefield 0.37.0
+# Wavefield 0.37.1
 
 An original, restrained native Linux audio visualizer. A continuous,
 bipolar oscilloscope waveform has a bright cyan core, soft glow and fine
@@ -261,7 +261,7 @@ dependencies:
 
 ```bash
 cd ~/Downloads
-sudo apt install ./wavefield_0.37.0-2_amd64.deb
+sudo apt install ./wavefield_0.37.1-1_amd64.deb
 ```
 
 Press Super, search for **Wavefield** and click the application icon (or use

@@ -62,7 +62,7 @@ jobs:
                       yield item.id()
 
           ids = list(cases(unittest.defaultTestLoader.loadTestsFromNames(
-              ["test_wavefield", "test_app"])))
+              ["test_wavefield", "test_app", "test_audio_permissions"])))
           desktop = [name for name in ids if name.startswith("test_app.OffscreenAppTests.")]
           headless = [name for name in ids if name not in desktop]
           assert headless and desktop, "Expected both headless and desktop tests"

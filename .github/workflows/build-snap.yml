@@ -94,7 +94,12 @@ jobs:
           PYGAME_HIDE_SUPPORT_PROMPT: '1'
         run: |
           expected=$(/usr/bin/python3 scripts/version.py --app)
-          snap run wavefield --snap-runtime-check
+          # Compare the Snap's unprivileged snapctl result to snapd's
+          # external connection listing, without granting new permissions.
+          expected_permission=$(snap connections wavefield | awk '$2 == "wavefield:audio-record" {print ($3 == "-" ? "disconnected" : "connected")}')
+          test -n "$expected_permission"
+          snap run wavefield --snap-runtime-check | tee "$RUNNER_TEMP/wavefield-runtime-check.log"
+          grep -Fx "Snap audio permission: $expected_permission" "$RUNNER_TEMP/wavefield-runtime-check.log"
           actual=$(snap run wavefield --version)
           printf 'Expected version: %s\nInstalled version: %s\n' "$expected" "$actual"
           test "$actual" = "$expected"

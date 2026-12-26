@@ -92,6 +92,14 @@ input. Grant it explicitly:
 sudo snap connect wavefield:audio-record
 ```
 
+Starting with 0.37.1, a live-audio launch detects a disconnected plug and shows
+a setup dialog. Copy the command into Terminal, authenticate there, and click
+**Check again**. **Continue in demo** runs synthetic animation temporarily,
+without changing the saved input or accessing audio. In Tab → Audio input,
+copy the command and click **Retry input** to resume the preferred live input.
+An already-connected Snap, the native Debian package, and deliberately
+selected demo mode skip the startup dialog.
+
 ```bash
 snap connections wavefield
 snap run wavefield --list-sources
@@ -185,7 +193,7 @@ Install the locally built unsigned artifact only if you trust the source;
 confinement:
 
 ```bash
-sudo snap install --dangerous wavefield_0.37.0_amd64.snap
+sudo snap install --dangerous wavefield_0.37.1_amd64.snap
 ```
 
 Connect audio-record as described above. For normal distribution use the

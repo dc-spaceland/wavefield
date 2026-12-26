@@ -25,7 +25,7 @@ done
 install -m 644 packaging/copyright "$stage/usr/share/doc/wavefield/copyright"
 install -m 644 LICENSE "$stage/usr/share/doc/wavefield/LICENSE"
 install -m 644 wavefield/README.md "$stage/usr/share/doc/wavefield/README.md"
-install -m 644 wavefield/wavefield.py wavefield/app_config.py wavefield/app_identity.py wavefield/app_runtime.py wavefield/settings_ui.py wavefield/palettes.py "$stage/usr/lib/wavefield/"
+install -m 644 wavefield/wavefield.py wavefield/app_config.py wavefield/app_identity.py wavefield/app_runtime.py wavefield/settings_ui.py wavefield/palettes.py wavefield/audio_permissions.py "$stage/usr/lib/wavefield/"
 printf 'Installed-Size: %s\n' "$(du -sk "$stage/usr" | cut -f1)" >> "$stage/DEBIAN/control"
 # A fixed source commit timestamp yields deterministic package timestamps.
 if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then
